@@ -151,7 +151,8 @@ export default function FirstSetupPage() {
     }
 
     const fieldError = (name) => errors[name] || setup.fieldErrors[name] || null;
-    const hasServerFieldErrors = Object.keys(setup.fieldErrors).length > 0;
+    // Server field errors shown on a field replace the banner. Others (e.g. `id`) still show in the banner.
+    const hasServerFieldErrors = ['fullName', 'email', 'password'].some((k) => setup.fieldErrors[k]);
     const formError =
         setup.error && !(setup.error.code === 'VALIDATION_FAILED' && hasServerFieldErrors) ? setup.error : null;
 
