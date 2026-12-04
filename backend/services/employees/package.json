@@ -1,0 +1,7 @@
+{
+  "name": "contractor-invoicing-employees",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Employees service: add, list, view, edit, deactivate employees (table employees)",
+  "license": "UNLICENSED"
+}

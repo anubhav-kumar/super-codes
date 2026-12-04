@@ -12,6 +12,7 @@ export const NAV_ITEMS = [
     // P-02
     { to: '/settings/agency', label: 'Agency profile', icon: Landmark, order: 85, mobile: 'more' },
     // P-03
+    { to: '/employees', label: 'Employees', icon: Users, order: 40, mobile: 'bar' },
     // P-04
     { to: '/clients', label: 'Clients', icon: Building2, order: 50, mobile: 'bar' },
     // P-06

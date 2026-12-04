@@ -15,6 +15,10 @@ export const ROUTES = [
     // P-02
     { path: '/settings/agency', Page: lazy(() => import('./pages/AgencyProfilePage.jsx')) },
     // P-03
+    { path: '/employees/new', Page: lazy(() => import('./pages/EmployeeNewPage.jsx')) },
+    { path: '/employees', Page: lazy(() => import('./pages/EmployeesPage.jsx')) },
+    { path: '/employees/:employeeId', Page: lazy(() => import('./pages/EmployeeDetailsPage.jsx')) },
+    { path: '/employees/:employeeId/edit', Page: lazy(() => import('./pages/EmployeeEditPage.jsx')) },
     // P-04
     { path: '/clients/new', Page: lazy(() => import('./pages/ClientNewPage.jsx')) },
     { path: '/clients', Page: lazy(() => import('./pages/ClientsPage.jsx')) },

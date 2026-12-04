@@ -1,0 +1,172 @@
+# Employees service: add, list, view, edit, deactivate employees (routes under /employees).
+# Owns the table employees, which salaries, contracts, attendance and invoices read by name.
+# Functions for F-08 to F-12 below; the table, GSI and IAM declared with F-08 cover all of them.
+# Employee bank details and contact data are personal data: authenticated routes only, never logged.
+service: contractor-invoicing-employees
+
+frameworkVersion: '3'
+
+custom:
+  prefix: contractor-invoicing-${sls:stage}
+  tableArn: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/contractor-invoicing-${sls:stage}
+  # Shared CORS setting for every route (copied from services/health/serverless.yml).
+  cors:
+    origin: '*'
+    headers:
+      - Content-Type
+      - Authorization
+      - Idempotency-Key
+      - X-Amz-Date
+      - X-Api-Key
+      - X-Amz-Security-Token
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'prod'}
+  region: ${opt:region, 'ap-south-1'}
+  deploymentMethod: direct
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  apiGateway:
+    restApiId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiId}
+    restApiRootResourceId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiRootResourceId}
+  environment:
+    STAGE: ${sls:stage}
+    USERS_TABLE: ${self:custom.prefix}-users
+    SESSIONS_TABLE: ${self:custom.prefix}-sessions
+    EMPLOYEES_TABLE: ${self:custom.prefix}-employees
+  iam:
+    role:
+      statements:
+        # Every service: authentication reads (common/auth.authenticate).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+          Resource:
+            - ${self:custom.tableArn}-users
+            - ${self:custom.tableArn}-sessions
+        # Own table (backend plan section 5, P-03), including the byName GSI for the list (F-09).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:ConditionCheckItem
+          Resource:
+            - ${self:custom.tableArn}-employees
+            - ${self:custom.tableArn}-employees/index/*
+
+package:
+  patterns:
+    - '!node_modules/**'
+    - '!tests/**'
+    - '!package-lock.json'
+
+layers:
+  common:
+    path: ../../libs/common
+    name: ${self:service}-${sls:stage}-common
+    description: contractor-invoicing common layer (common modules + vendored AWS SDK v3)
+    compatibleRuntimes:
+      - nodejs20.x
+
+functions:
+  # F-08 Add an employee
+  create:
+    handler: handlers/create.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-09 List and search employees (search is done by the frontend on the loaded list)
+  list:
+    handler: handlers/list.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees
+          method: get
+          cors: ${self:custom.cors}
+
+  # F-10 View employee details
+  get:
+    handler: handlers/get.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees/{employeeId}
+          method: get
+          cors: ${self:custom.cors}
+
+  # F-11 Edit an employee (full replace; a code change moves the CODE# guard in the same transaction)
+  update:
+    handler: handlers/update.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees/{employeeId}
+          method: put
+          cors: ${self:custom.cors}
+
+  # F-12 Deactivate or reactivate an employee (status only; employees are never deleted)
+  deactivate:
+    handler: handlers/deactivate.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees/{employeeId}/deactivate
+          method: post
+          cors: ${self:custom.cors}
+
+  reactivate:
+    handler: handlers/reactivate.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees/{employeeId}/reactivate
+          method: post
+          cors: ${self:custom.cors}
+
+resources:
+  Resources:
+    EmployeesTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-employees
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: listPk
+            AttributeType: S
+          - AttributeName: nameSort
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          # List sorted by name (F-09): listPk = "EMPLOYEE", nameSort = lower(fullName) + "#" + id.
+          # Guard items never carry listPk / nameSort, so they never appear here.
+          - IndexName: byName
+            KeySchema:
+              - AttributeName: listPk
+                KeyType: HASH
+              - AttributeName: nameSort
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
