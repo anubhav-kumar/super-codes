@@ -12,6 +12,7 @@ export const NAV_ITEMS = [
     // P-02
     // P-03
     // P-04
+    { to: '/clients', label: 'Clients', icon: Building2, order: 50, mobile: 'bar' },
     // P-06
     // P-07
     // P-08

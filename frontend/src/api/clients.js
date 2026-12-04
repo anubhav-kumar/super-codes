@@ -1,4 +1,4 @@
-import { request } from './client.js';
+import { request, requestAllPages } from './client.js';
 
 /** Clients (API contract P-04, service clients: /clients). Every call sends the token. */
 
@@ -9,4 +9,14 @@ import { request } from './client.js';
  */
 export function createClient(data) {
     return request('/clients', { method: 'POST', body: data });
+}
+
+/**
+ * GET /clients?status=ALL&limit=500 (every page, following nextToken) -> { items: [ClientSummary], nextToken: null }.
+ * ClientSummary: { id, companyName, country, billingCurrency, status: 'ACTIVE' | 'ARCHIVED' }, sorted by companyName.
+ * Always every status and the same URL, so one cached response serves the Clients list, its filters and
+ * ClientSelect offline. Filtering and search happen on the device.
+ */
+export function listClients({ signal } = {}) {
+    return requestAllPages('/clients?status=ALL&limit=500', { signal });
 }
