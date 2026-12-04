@@ -1,6 +1,7 @@
 import { CalendarCheck, CalendarDays, CalendarX2, EllipsisVertical, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import AttendanceSummary from '../components/attendance/AttendanceSummary.jsx';
 import BulkPresentSheet from '../components/attendance/BulkPresentSheet.jsx';
 import CellSheet from '../components/attendance/CellSheet.jsx';
 import DayView from '../components/attendance/DayView.jsx';
@@ -28,14 +29,16 @@ import {
     markRotateHintSeen,
     rotateHintSeen,
     setRecentClientId,
+    sheetSummary,
     weekdayShort,
 } from '../utils/attendance.js';
 import { currentMonth, monthDays, todayIso } from '../utils/format.js';
 
-// Day and Month views (F-28). F-31 adds { value: 'summary', label: 'Summary' } here.
+// Day and Month views (F-28) and the Summary view (F-31).
 const VIEWS = [
     { value: 'day', label: 'Day' },
     { value: 'month', label: 'Month' },
+    { value: 'summary', label: 'Summary' },
 ];
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -61,6 +64,39 @@ function holidaySyncedMessage({ date, written, skipped }) {
     if (skipped.PLACEMENT_NOT_FOUND) parts.push(`${skipped.PLACEMENT_NOT_FOUND} for a removed placement`);
     const head = `Holiday marked for ${plural(written, 'employee', 'employees')}${on}.`;
     return parts.length ? { message: `${head} Not marked: ${parts.join(', ')}.`, tone: 'info' } : { message: head, tone: 'success' };
+}
+
+/** "3 of them are after today." / "All of them are after today." / "It is after today." */
+function aheadText(ahead, total) {
+    if (ahead === total) return total === 1 ? 'It is after today.' : 'All of them are after today.';
+    return `${ahead} of them ${ahead === 1 ? 'is' : 'are'} after today.`;
+}
+
+/**
+ * The Unmarked warning (F-31), shown in every view while any working day of the month is Unmarked:
+ * "18 working days are unmarked for 3 employees." with "Show" (opens Summary) when not in Summary.
+ */
+function UnmarkedWarning({ summary, today, onShow }) {
+    const { unmarkedDays, unmarkedEmployees, rows } = summary;
+    if (unmarkedDays === 0) return null;
+    const ahead = rows.reduce((n, r) => n + r.summary.unmarkedDates.filter((d) => d > today).length, 0);
+    const verb = unmarkedDays === 1 ? 'is' : 'are';
+    return (
+        <Alert
+            tone="warning"
+            title={`${plural(unmarkedDays, 'working day', 'working days')} ${verb} unmarked for ${plural(unmarkedEmployees, 'employee', 'employees')}.`}
+            action={
+                onShow && (
+                    <Button size="sm" variant="ghost" onClick={onShow}>
+                        Show
+                    </Button>
+                )
+            }
+        >
+            {ahead > 0 && `${aheadText(ahead, unmarkedDays)} `}
+            Unmarked days are not billed. Mark them before generating the invoice.
+        </Alert>
+    );
 }
 
 const isLargeScreen = () =>
@@ -93,7 +129,8 @@ function SheetSkeleton() {
  * through the outbox like single-day marking.
  * F-30: "Mark as holiday for all" in the sheet menu (date defaults to the Day view's date) and in the Month view day
  * header menu opens HolidaySheet: one OVERWRITE batch through the outbox, with a confirm when it replaces a status.
- * Room is left for F-31 (Summary view, Unmarked warning).
+ * F-31: the Summary view (AttendanceSummary: per placement working days, status counts, Unmarked working days and
+ * billable days from utils/billing.js on the merged view) and the Unmarked warning above every view.
  */
 export default function AttendanceSheetPage() {
     const { clientId, month: monthParam } = useParams();
@@ -163,6 +200,21 @@ export default function AttendanceSheetPage() {
     const names = useMemo(
         () => new Map(placements.map((p) => [p.placementId, p.employeeName || 'Unknown employee'])),
         [placements]
+    );
+    // F-31: the month's billing figures per placement, from the merged view (unsynced changes count).
+    const summary = useMemo(() => sheetSummary({ placements, month, days, cells }), [placements, month, days, cells]);
+    const openDay = useCallback(
+        (d) =>
+            setParams(
+                (prev) => {
+                    const next = new URLSearchParams(prev);
+                    next.set('view', 'day');
+                    next.set('date', d);
+                    return next;
+                },
+                { replace: true }
+            ),
+        [setParams]
     );
 
     const save = useCallback(
@@ -338,23 +390,42 @@ export default function AttendanceSheetPage() {
                                 />
                             );
                         }
+                        const warning = (
+                            <UnmarkedWarning
+                                summary={summary}
+                                today={today}
+                                onShow={view === 'summary' ? null : () => setParam('view', 'summary')}
+                            />
+                        );
+                        if (view === 'summary') {
+                            return (
+                                <div className="space-y-3">
+                                    {warning}
+                                    <AttendanceSummary summary={summary} days={days} onOpenDay={openDay} />
+                                </div>
+                            );
+                        }
                         if (view === 'day') {
                             return (
-                                <DayView
-                                    placements={placements}
-                                    days={days}
-                                    date={date}
-                                    onDateChange={(d) => setParam('date', d)}
-                                    cells={cells}
-                                    onMark={onMark}
-                                    onOpen={onOpen}
-                                    onRetry={retry}
-                                    onDiscard={discard}
-                                />
+                                <div className="space-y-3">
+                                    {warning}
+                                    <DayView
+                                        placements={placements}
+                                        days={days}
+                                        date={date}
+                                        onDateChange={(d) => setParam('date', d)}
+                                        cells={cells}
+                                        onMark={onMark}
+                                        onOpen={onOpen}
+                                        onRetry={retry}
+                                        onDiscard={discard}
+                                    />
+                                </div>
                             );
                         }
                         return (
                             <div className="space-y-3">
+                                {warning}
                                 {rotateVisible && (
                                     <Alert
                                         tone="info"

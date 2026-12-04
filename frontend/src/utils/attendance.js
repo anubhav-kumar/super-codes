@@ -1,4 +1,5 @@
 import { DEFAULT_WEEKLY_OFF_DAYS, JS_DAY_TO_CODE, WEEKDAYS } from '../components/contracts/WeekdayPicker.jsx';
+import { summarizePlacement } from './billing.js';
 
 /**
  * Attendance helpers (frontend plan section 6, P-07). Days are YYYY-MM-DD strings, which compare correctly as text.
@@ -163,6 +164,42 @@ export function remainingWorkingCells({ placements, days, cells, upTo }) {
         }
     }
     return out;
+}
+
+/**
+ * The monthly summary of the sheet (F-31): utils/billing.js run per placement on the merged view (`cells`: server
+ * data plus this device's unsynced changes, so pending and failed changes count, and a pending Clear is Unmarked).
+ * Weekly off days are the same as the sheet shows (weeklyOffDays(), the contract default when the field is missing).
+ *   -> {
+ *        rows: [{ placement, summary, pending, failed }],   summary from summarizePlacement(); pending / failed are
+ *                                                           this placement's unsynced days in the month
+ *        unmarkedDays,       Unmarked working days of all placements
+ *        unmarkedEmployees,  employees (by employeeId, else placement) with at least one
+ *      }
+ */
+export function sheetSummary({ placements, month, days, cells }) {
+    const rows = [];
+    const withUnmarked = new Set();
+    let unmarkedDays = 0;
+    for (const p of placements) {
+        const entries = new Map();
+        let pending = 0;
+        let failed = 0;
+        for (const date of days) {
+            const cell = cells.get(cellKey(p.placementId, date));
+            if (!cell) continue;
+            if (cell.status) entries.set(date, cell.status);
+            if (cell.sync === 'pending') pending += 1;
+            else if (cell.sync === 'failed') failed += 1;
+        }
+        const summary = summarizePlacement({ placement: p, month, entries, weeklyOffDays: weeklyOffDays(p) });
+        if (summary.unmarkedDays > 0) {
+            unmarkedDays += summary.unmarkedDays;
+            withUnmarked.add(p.employeeId || p.placementId);
+        }
+        rows.push({ placement: p, summary, pending, failed });
+    }
+    return { rows, unmarkedDays, unmarkedEmployees: withUnmarked.size };
 }
 
 /** "Ravi Kumar · EMP-001" */
