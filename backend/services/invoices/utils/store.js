@@ -10,6 +10,9 @@ const { INVOICE, invoicesTable, slotId } = require('../models/invoice');
 
 // Entity types and indexes of the tables owned by other services (backend plan sections 3.3 to 3.9).
 const CLIENT = 'CLIENT';
+const CLIENT_LIST_PK = 'CLIENT';
+const CLIENT_ACTIVE = 'ACTIVE';
+const CLIENTS_BY_NAME_INDEX = 'byName';
 const CONTRACT = 'CONTRACT';
 const EMPLOYEE = 'EMPLOYEE';
 const PLACEMENT = 'PLACEMENT';
@@ -46,6 +49,31 @@ async function getClient(id) {
         new commands.GetCommand({ TableName: table('CLIENTS_TABLE'), Key: { id }, ConsistentRead: true })
     );
     return Item && Item.entityType === CLIENT ? Item : null;
+}
+
+/**
+ * Every ACTIVE client item (F-33). The ids come from Query byName (listPk = "CLIENT", all pages, filtered on
+ * status ACTIVE); the items are then read again with a consistent BatchGetItem and their status checked once
+ * more, because the index is eventually consistent: a client archived a moment ago is skipped, and the draft
+ * uses the client's latest currency and tax settings (as F-32's consistent GetItem does).
+ */
+async function getActiveClients() {
+    const listed = await queryAll({
+        TableName: table('CLIENTS_TABLE'),
+        IndexName: CLIENTS_BY_NAME_INDEX,
+        KeyConditionExpression: '#listPk = :listPk',
+        FilterExpression: '#status = :active AND #entityType = :client',
+        ProjectionExpression: '#id',
+        ExpressionAttributeNames: { '#listPk': 'listPk', '#status': 'status', '#entityType': 'entityType', '#id': 'id' },
+        ExpressionAttributeValues: { ':listPk': CLIENT_LIST_PK, ':active': CLIENT_ACTIVE, ':client': CLIENT },
+    });
+    if (listed.length === 0) return [];
+    const items = await batchGetAll(
+        table('CLIENTS_TABLE'),
+        listed.map((item) => ({ id: item.id })),
+        { ConsistentRead: true }
+    );
+    return items.filter((item) => item.entityType === CLIENT && item.status === CLIENT_ACTIVE);
 }
 
 /** The agency profile item, or null when nothing has been stored yet. */
@@ -128,6 +156,7 @@ module.exports = {
     getInvoice,
     getSlotInvoiceId,
     getClient,
+    getActiveClients,
     getAgencyProfile,
     getClientPlacementsInRange,
     getContractsById,

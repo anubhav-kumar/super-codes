@@ -140,6 +140,19 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-33 Generate draft invoices for all clients for a month. 28 s: just under API Gateway's 29 s limit; the
+  # handler starts no client after 20 s (5 at a time), so the summary comes back in time.
+  generateMonth:
+    handler: handlers/generateMonth.handler
+    timeout: 28
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/generate-month
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     # Created now with every GSI P-08 and P-09 need (CloudFormation adds at most one GSI per table update).

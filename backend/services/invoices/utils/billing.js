@@ -92,7 +92,10 @@ const orNull = (value) => (value === undefined || value === null ? null : value)
  *   month       'YYYY-MM'
  *   placements  placement items active in the month: { id, contractId, employeeId, role, rateType, rateAmount,
  *               startDate, endDate? }
- *   contracts   Map contractId -> { reference, weeklyOffDays }   (a missing contract uses SAT, SUN)
+ *   contracts   Map contractId -> { reference, weeklyOffDays }
+ *               weeklyOffDays as P-06 F-21 stores it: a list is used as is, so [] means no weekly off days;
+ *               a missing or null value, or a contract that cannot be read, uses the default SAT, SUN
+ *               (the same rule as the frontend's attendance sheet, src/utils/attendance.js weeklyOffDays())
  *   employees   Map employeeId -> { fullName, employeeCode }
  *   entries     attendance items of the client for the month: [{ placementId, date, status }]
  *   newLineId   () -> uuid
@@ -109,6 +112,7 @@ function calculateLines({ month, placements, contracts, employees, entries, newL
     const rows = placements.map((placement) => {
         const contract = contracts.get(placement.contractId) || null;
         const employee = employees.get(placement.employeeId) || null;
+        // [] = no weekly off days; missing / null / unreadable contract = SAT, SUN.
         const weeklyOffDays =
             contract && Array.isArray(contract.weeklyOffDays) ? contract.weeklyOffDays : DEFAULT_WEEKLY_OFF_DAYS;
         const days = placementDays({
