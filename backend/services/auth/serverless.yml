@@ -184,6 +184,18 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-05 Change own password
+  changePassword:
+    handler: handlers/changePassword.handler
+    memorySize: 512 # verifies and hashes a password (scrypt)
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/change-password
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     UsersTable:

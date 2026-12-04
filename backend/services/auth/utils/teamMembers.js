@@ -2,6 +2,7 @@
 
 /**
  * Helpers shared by the F-04 team member routes (deactivate, reactivate, set password).
+ * getUser is also used by POST /auth/change-password (F-05).
  */
 
 const { errors, ids } = require('common');
