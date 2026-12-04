@@ -1,3 +1,4 @@
+import { Pencil } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { getEmployee } from '../api/employees.js';
 import DetailSections from '../components/layout/DetailSections.jsx';
@@ -128,6 +129,19 @@ export default function EmployeeDetailsPage() {
                 title={employee ? <Title employee={employee} /> : 'Employee'}
                 subtitle={employee ? employee.employeeCode : undefined}
                 backTo="/employees"
+                actions={
+                    employee && (
+                        <Button
+                            variant="secondary"
+                            icon={Pencil}
+                            to={`/employees/${encodeURIComponent(employee.id)}/edit`}
+                            state={{ fromDetails: true }}
+                            aria-label="Edit"
+                        >
+                            <span className="hidden sm:inline">Edit</span>
+                        </Button>
+                    )
+                }
             />
             <PageContent>
                 <ResourceView

@@ -127,8 +127,9 @@ function validate(form, takenCodes) {
  * - Checked on submit, then on blur for fields already shown as invalid. Focus goes to the first error.
  * - 409 EMPLOYEE_CODE_TAKEN shows "This employee code is already used" on the code field until the code changes.
  * - Server field errors show on their field until that field is changed. Other errors go in the banner.
+ * - Cancel links to `cancelTo`, or calls `onCancel` when no `cancelTo` is given.
  */
-export default function EmployeeForm({ initialValues = EMPTY_EMPLOYEE_FORM, save, onSubmit, submitLabel = 'Save', cancelTo }) {
+export default function EmployeeForm({ initialValues = EMPTY_EMPLOYEE_FORM, save, onSubmit, submitLabel = 'Save', cancelTo, onCancel }) {
     const [form, setForm] = useState(initialValues);
     const [errors, setErrors] = useState({});
     // Codes the server rejected with EMPLOYEE_CODE_TAKEN in this visit.
@@ -269,7 +270,7 @@ export default function EmployeeForm({ initialValues = EMPTY_EMPLOYEE_FORM, save
                 <TextArea {...field('notes')} aria-label="Notes" rows={4} maxLength={2000} hint="Up to 2,000 characters." />
             </Card>
 
-            <FormActions submitLabel={submitLabel} submitting={save.running} cancelTo={cancelTo} />
+            <FormActions submitLabel={submitLabel} submitting={save.running} cancelTo={cancelTo} onCancel={onCancel} />
         </form>
     );
 }

@@ -31,3 +31,13 @@ export function listEmployees({ signal } = {}) {
 export function getEmployee(employeeId, { signal } = {}) {
     return request(`/employees/${encodeURIComponent(employeeId)}`, { signal });
 }
+
+/**
+ * PUT /employees/{employeeId} -> 200 Employee (status and createdAt unchanged). Body: the same fields as
+ * POST /employees without `id`. Full replace: optional fields left out are cleared (formToEmployeeBody).
+ * 404 EMPLOYEE_NOT_FOUND, 409 EMPLOYEE_CODE_TAKEN (another employee has the code, case-insensitive),
+ * 400 VALIDATION_FAILED with details by field path. Online only.
+ */
+export function updateEmployee(employeeId, data) {
+    return request(`/employees/${encodeURIComponent(employeeId)}`, { method: 'PUT', body: data });
+}
