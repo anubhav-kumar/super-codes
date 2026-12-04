@@ -38,3 +38,12 @@ export function signOut({ signal } = {}) {
 export function getCurrentUser({ signal } = {}) {
     return request('/auth/me', { cache: 'no-store', signal });
 }
+
+/**
+ * POST /auth/change-password -> 200 User (the caller). Passwords are sent exactly as typed (not trimmed).
+ * 400 WRONG_CURRENT_PASSWORD (never 401) means the current password is wrong and nothing changed.
+ * The session stays valid: no new token is returned.
+ */
+export function changePassword({ currentPassword, newPassword }) {
+    return request('/auth/change-password', { method: 'POST', body: { currentPassword, newPassword } });
+}

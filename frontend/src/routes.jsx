@@ -11,6 +11,7 @@ export const ROUTES = [
     { path: '/sign-out', Page: lazy(() => import('./pages/SignOutPage.jsx')) },
     { path: '/team/new', Page: lazy(() => import('./pages/TeamMemberNewPage.jsx')) },
     { path: '/team', Page: lazy(() => import('./pages/TeamPage.jsx')) },
+    { path: '/account/password', Page: lazy(() => import('./pages/ChangePasswordPage.jsx')) },
     // P-02
     // P-03
     // P-04
