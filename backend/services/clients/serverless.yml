@@ -84,6 +84,17 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-14 List and search clients (search is done by the frontend on the loaded list)
+  listClients:
+    handler: handlers/listClients.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: clients
+          method: get
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     ClientsTable:
