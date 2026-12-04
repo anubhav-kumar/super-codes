@@ -7,8 +7,8 @@
 
 const { errors, ids } = require('common');
 const { doc, commands, batchGetAll, queryAll } = require('common/database');
-const { CONTRACT, contractsTable } = require('../models/contract');
-const { PLACEMENT, BY_CONTRACT_INDEX, placementsTable } = require('../models/placement');
+const { CONTRACT, contractsTable, toContract } = require('../models/contract');
+const { PLACEMENT, BY_CONTRACT_INDEX, placementsTable, toPlacement } = require('../models/placement');
 
 const CLIENT = 'CLIENT';
 const CLIENT_STATUS = { ACTIVE: 'ACTIVE', ARCHIVED: 'ARCHIVED' };
@@ -123,6 +123,20 @@ function getContractPlacements(contractId) {
 }
 
 /**
+ * ContractDetails = Contract + { placements } from a contract item, its client item (or null) and its
+ * placement items (kept in the given order). Employee names and codes come from one BatchGetItem.
+ */
+async function contractDetails(contract, client, placementItems) {
+    const employees = placementItems.length > 0
+        ? await getEmployeesById(placementItems.map((item) => item.employeeId))
+        : new Map();
+    const placements = placementItems.map((item) =>
+        toPlacement(item, { contract, client, employee: employees.get(item.employeeId) || null })
+    );
+    return { ...toContract(contract, client), placements };
+}
+
+/**
  * Number of placements of a contract that are current on `today` ('YYYY-MM-DD'):
  * startDate <= today and (no endDate or endDate >= today). Query byContract with Select COUNT,
  * following LastEvaluatedKey so the count is complete.
@@ -168,5 +182,6 @@ module.exports = {
     getClientsById,
     getEmployeesById,
     getContractPlacements,
+    contractDetails,
     countCurrentPlacements,
 };

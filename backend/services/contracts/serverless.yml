@@ -125,6 +125,28 @@ functions:
           method: get
           cors: ${self:custom.cors}
 
+  # F-24 Edit a contract
+  update:
+    handler: handlers/update.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/{contractId}
+          method: put
+          cors: ${self:custom.cors}
+
+  # F-24 End a contract (chunked TransactWriteItems; no extra IAM: UpdateItem covers transaction updates)
+  end:
+    handler: handlers/end.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/{contractId}/end
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     ContractsTable:

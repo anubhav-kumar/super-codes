@@ -1,15 +1,7 @@
 'use strict';
 
 const { handler, http } = require('common');
-const { toContract } = require('../models/contract');
-const { toPlacement } = require('../models/placement');
-const {
-    pathContractId,
-    requireContract,
-    getClient,
-    getContractPlacements,
-    getEmployeesById,
-} = require('../utils/store');
+const { pathContractId, requireContract, getClient, getContractPlacements, contractDetails } = require('../utils/store');
 
 /**
  * GET /contracts/{contractId}
@@ -30,12 +22,5 @@ module.exports.handler = handler.wrap(async ({ params }) => {
         getClient(contract.clientId),
         getContractPlacements(contract.id),
     ]);
-    const employees = placementItems.length > 0
-        ? await getEmployeesById(placementItems.map((item) => item.employeeId))
-        : new Map();
-
-    const placements = placementItems.map((item) =>
-        toPlacement(item, { contract, client, employee: employees.get(item.employeeId) || null })
-    );
-    return http.ok({ ...toContract(contract, client), placements });
+    return http.ok(await contractDetails(contract, client, placementItems));
 });

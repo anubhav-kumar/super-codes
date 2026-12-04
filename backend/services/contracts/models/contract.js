@@ -30,23 +30,37 @@ function sortWeekdays(days) {
     return [...days].sort((a, b) => WEEKDAYS.indexOf(a) - WEEKDAYS.indexOf(b));
 }
 
-/** A new ACTIVE contract item from validated create input (weeklyOffDays null = default SAT, SUN). */
+/** Editable attributes that may be absent from the item (cleared by PUT when null). */
+const OPTIONAL_EDITABLE_FIELDS = ['endDate', 'notes'];
+
+/**
+ * The editable attributes of a contract item from validated contractFields input (create and PUT):
+ * reference, startDate, weeklyOffDays (null = default SAT, SUN; stored MON..SUN), and endDate / notes
+ * only when set.
+ */
+function editableAttributes(input) {
+    const attrs = {
+        reference: input.reference,
+        startDate: input.startDate,
+        weeklyOffDays: sortWeekdays(input.weeklyOffDays === null ? DEFAULT_WEEKLY_OFF_DAYS : input.weeklyOffDays),
+    };
+    if (input.endDate !== null) attrs.endDate = input.endDate;
+    if (input.notes !== null) attrs.notes = input.notes;
+    return attrs;
+}
+
+/** A new ACTIVE contract item from validated create input. */
 function newContractItem(input, now) {
-    const item = {
+    return {
         id: input.id,
         entityType: CONTRACT,
         listPk: LIST_PK,
         clientId: input.clientId,
-        reference: input.reference,
-        startDate: input.startDate,
-        weeklyOffDays: sortWeekdays(input.weeklyOffDays === null ? DEFAULT_WEEKLY_OFF_DAYS : input.weeklyOffDays),
+        ...editableAttributes(input),
         status: STATUS.ACTIVE,
         createdAt: now,
         updatedAt: now,
     };
-    if (input.endDate !== null) item.endDate = input.endDate;
-    if (input.notes !== null) item.notes = input.notes;
-    return item;
 }
 
 const orNull = (value) => (value === undefined ? null : value);
@@ -81,8 +95,10 @@ module.exports = {
     BY_ALL_INDEX,
     STATUS,
     DEFAULT_WEEKLY_OFF_DAYS,
+    OPTIONAL_EDITABLE_FIELDS,
     contractsTable,
     sortWeekdays,
+    editableAttributes,
     newContractItem,
     toContract,
 };
