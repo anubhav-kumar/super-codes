@@ -5,11 +5,15 @@
  * sheetQuery: the query string of GET /attendance/sheet (F-28).
  * entryKey: the {placementId}/{date} path of PUT and DELETE /attendance/entries (F-28).
  * entryFields: the body of PUT /attendance/entries/{placementId}/{date} (F-28; F-29 batch entries reuse it).
+ * batchBody: the body of POST /attendance/entries/batch (F-29, also used by F-30).
  */
 
 const { errors, ids } = require('common');
-const { validate, string, uuid, date, month, enumOf } = require('common/validate');
+const { validate, string, uuid, date, month, enumOf, array, object } = require('common/validate');
 const { STATUSES, NOTE_MAX } = require('../models/entry');
+
+const BATCH_MODES = ['FILL_UNMARKED', 'OVERWRITE'];
+const BATCH_MAX = 1000;
 
 const placementNotFound = () => errors.notFound('PLACEMENT_NOT_FOUND', 'Placement not found');
 
@@ -39,4 +43,22 @@ function entryBody(body) {
     return validate(body, entryFields);
 }
 
-module.exports = { placementNotFound, entryFields, sheetQuery, entryKey, entryBody };
+/**
+ * { mode, entries: [{ placementId (lowercase), date, status, note (null when absent or blank) }, ...] }
+ * or 400 VALIDATION_FAILED listing every failing field (e.g. 'mode', 'entries', 'entries[3].date').
+ * 1 to 1000 entries; two entries with the same placementId + date are a duplicate ('entries[7]').
+ * A placementId that is not a UUID is a malformed entry (400), not a skip.
+ */
+function batchBody(body) {
+    const entry = object({ placementId: uuid(), date: date(), ...entryFields });
+    return validate(body, {
+        mode: enumOf(BATCH_MODES),
+        entries: array(entry, {
+            min: 1,
+            max: BATCH_MAX,
+            unique: (e) => `${e.placementId}#${e.date}`,
+        }),
+    });
+}
+
+module.exports = { placementNotFound, entryFields, sheetQuery, entryKey, entryBody, batchBody };

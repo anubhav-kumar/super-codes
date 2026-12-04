@@ -138,6 +138,19 @@ functions:
           method: delete
           cors: ${self:custom.cors}
 
+  # F-29 Bulk mark remaining days as Present (mode FILL_UNMARKED); F-30 holiday for all (mode OVERWRITE).
+  # Up to 1000 conditional UpdateItems, 10 in parallel, so a longer timeout than the provider default.
+  batch:
+    handler: handlers/batch.handler
+    timeout: 20
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: attendance/entries/batch
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     # Created now with every GSI P-07 and P-08 need (CloudFormation adds at most one GSI per table update).

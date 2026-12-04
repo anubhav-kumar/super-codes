@@ -6,7 +6,7 @@
  */
 
 const { ids } = require('common');
-const { doc, commands, batchGetAll, queryAll } = require('common/database');
+const { doc, commands, batchGetAll, queryAll, isConditionalCheckFailed } = require('common/database');
 const {
     ATTENDANCE,
     BY_CLIENT_MONTH_INDEX,
@@ -74,17 +74,38 @@ function getClientPlacementsInRange(clientId, monthStart, monthEnd) {
     });
 }
 
-/** BatchGetItem of the given ids with a projection, as a Map id -> item of the expected entityType. */
-async function getById(tableName, entityType, itemIds, fields) {
+/**
+ * BatchGetItem of the given ids with a projection, as a Map id -> item of the expected entityType.
+ * consistent: true reads with ConsistentRead (an item written a moment ago is found).
+ */
+async function getById(tableName, entityType, itemIds, fields, { consistent = false } = {}) {
     if (itemIds.length === 0) return new Map();
     const names = {};
     for (const field of ['id', 'entityType', ...fields]) names[`#${field}`] = field;
     const items = await batchGetAll(
         tableName,
         [...new Set(itemIds)].map((id) => ({ id })),
-        { ProjectionExpression: Object.keys(names).join(', '), ExpressionAttributeNames: names }
+        {
+            ProjectionExpression: Object.keys(names).join(', '),
+            ExpressionAttributeNames: names,
+            ...(consistent ? { ConsistentRead: true } : {}),
+        }
     );
     return new Map(items.filter((item) => item.entityType === entityType).map((item) => [item.id, item]));
+}
+
+/**
+ * Placement items by id (F-29 batch), with the fields an entry write needs. Consistent read, so a placement
+ * created just before an outbox replay is found. Guard items of the placements table are ignored.
+ */
+function getPlacementsById(placementIds) {
+    return getById(
+        table('PLACEMENTS_TABLE'),
+        PLACEMENT,
+        placementIds,
+        ['employeeId', 'clientId', 'contractId', 'startDate', 'endDate'],
+        { consistent: true }
+    );
 }
 
 /** Contract items (reference, weeklyOffDays) by id. */
@@ -114,8 +135,11 @@ function getClientMonthEntries(clientId, month) {
  * the stored item. Sets status, the placement's employeeId / clientId / contractId, clientMonth,
  * employeeMonth and updatedAt; keeps createdAt on replace; sets the note, or removes it when null.
  * The caller has checked that the date lies within the placement's dates.
+ *
+ * onlyIfUnmarked: true (F-29 FILL_UNMARKED) adds the condition attribute_not_exists(placementId), checked by
+ * DynamoDB at write time, so an entry that exists then is never changed; returns null in that case.
  */
-async function writeEntry(placement, date, { status, note }) {
+async function writeEntry(placement, date, { status, note }, { onlyIfUnmarked = false } = {}) {
     const now = ids.nowIso();
     const month = monthOf(date);
     const names = {
@@ -160,17 +184,29 @@ async function writeEntry(placement, date, { status, note }) {
         update = `SET ${set.join(', ')} REMOVE #note`;
     }
 
-    const { Attributes } = await doc.send(
-        new commands.UpdateCommand({
-            TableName: attendanceTable(),
-            Key: { placementId: placement.id, date },
-            UpdateExpression: update,
-            ExpressionAttributeNames: names,
-            ExpressionAttributeValues: values,
-            ReturnValues: 'ALL_NEW',
-        })
-    );
-    return Attributes;
+    let condition;
+    if (onlyIfUnmarked) {
+        names['#placementId'] = 'placementId';
+        condition = 'attribute_not_exists(#placementId)';
+    }
+
+    try {
+        const { Attributes } = await doc.send(
+            new commands.UpdateCommand({
+                TableName: attendanceTable(),
+                Key: { placementId: placement.id, date },
+                UpdateExpression: update,
+                ...(condition ? { ConditionExpression: condition } : {}),
+                ExpressionAttributeNames: names,
+                ExpressionAttributeValues: values,
+                ReturnValues: 'ALL_NEW',
+            })
+        );
+        return Attributes;
+    } catch (err) {
+        if (onlyIfUnmarked && isConditionalCheckFailed(err)) return null;
+        throw err;
+    }
 }
 
 /** Removes the entry of a placement on a date. No error when there is none. */
@@ -184,6 +220,7 @@ module.exports = {
     isInsidePlacement,
     getClient,
     getPlacement,
+    getPlacementsById,
     getClientPlacementsInRange,
     getContractsById,
     getEmployeesById,
