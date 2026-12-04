@@ -130,6 +130,18 @@ functions:
           method: get
           cors: ${self:custom.cors}
 
+  # F-03 Add a team member account
+  createUser:
+    handler: handlers/createUser.handler
+    memorySize: 512 # hashes a password (scrypt)
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/users
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     UsersTable:
