@@ -14,6 +14,7 @@ export const ROUTES = [
     { path: '/account/password', Page: lazy(() => import('./pages/ChangePasswordPage.jsx')) },
     // P-02
     // P-03
+    { path: '/employees/new', Page: lazy(() => import('./pages/EmployeeNewPage.jsx')) },
     // P-04
     // P-05
     // P-06
