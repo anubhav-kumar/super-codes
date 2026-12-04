@@ -97,6 +97,17 @@ functions:
           method: get
           cors: ${self:custom.cors}
 
+  # F-10 View employee details
+  get:
+    handler: handlers/get.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees/{employeeId}
+          method: get
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     EmployeesTable:

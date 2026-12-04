@@ -1,7 +1,8 @@
 'use strict';
 
-/** Reads of the employees table shared by the employees handlers. */
+/** Reads of the employees table and path-ID handling shared by the employees handlers. */
 
+const { errors, ids } = require('common');
 const { doc, commands } = require('common/database');
 const { EMPLOYEE, employeesTable } = require('../models/employee');
 
@@ -19,4 +20,20 @@ async function getEmployee(id) {
     return item && item.entityType === EMPLOYEE ? item : null;
 }
 
-module.exports = { getItem, getEmployee };
+const employeeNotFound = () => errors.notFound('EMPLOYEE_NOT_FOUND', 'Employee not found');
+
+/** The lowercase {employeeId} path parameter. A value that is not a UUID is 404 EMPLOYEE_NOT_FOUND (plan section 1.2). */
+function pathEmployeeId(params) {
+    const value = params && params.employeeId;
+    if (!ids.isUuid(value)) throw employeeNotFound();
+    return value.toLowerCase();
+}
+
+/** The employee item with this id, or 404 EMPLOYEE_NOT_FOUND. */
+async function requireEmployee(id) {
+    const item = await getEmployee(id);
+    if (!item) throw employeeNotFound();
+    return item;
+}
+
+module.exports = { getItem, getEmployee, employeeNotFound, pathEmployeeId, requireEmployee };
