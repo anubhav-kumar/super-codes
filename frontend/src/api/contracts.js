@@ -32,3 +32,16 @@ export function listContracts({ signal } = {}) {
 export function listClientContracts(clientId, { signal } = {}) {
     return requestAllPages(`/contracts?clientId=${encodeURIComponent(clientId)}&status=ALL&limit=100`, { signal });
 }
+
+/**
+ * GET /contracts/{contractId} -> 200 ContractDetails, or 404 CONTRACT_NOT_FOUND (also for an id that is not a UUID).
+ * ContractDetails = Contract + { placements: [Placement] }: every placement of the contract (current and past),
+ * startDate newest first. The device puts current placements first (utils/placements.js).
+ * Placement: { id, contractId, contractReference, clientId, clientName, currency, employeeId, employeeName,
+ *   employeeCode, role, rateType: 'DAILY' | 'MONTHLY', rateAmount, startDate, endDate | null, createdAt, updatedAt }.
+ * clientName, currency, employeeName and employeeCode are read live and are null when the record is missing.
+ * One GET with a stable URL, so a contract opened once is readable offline from the service worker cache.
+ */
+export function getContract(contractId, { signal } = {}) {
+    return request(`/contracts/${encodeURIComponent(contractId)}`, { signal });
+}

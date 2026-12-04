@@ -28,7 +28,7 @@ export const ROUTES = [
     // P-06
     { path: '/contracts/new', Page: lazy(() => import('./pages/ContractNewPage.jsx')) },
     { path: '/contracts', Page: lazy(() => import('./pages/ContractsPage.jsx')) },
-    { path: '/contracts/:contractId', Page: lazy(() => import('./pages/ContractDetailsPage.jsx')) }, // F-21 placeholder; F-23 replaces the page
+    { path: '/contracts/:contractId', Page: lazy(() => import('./pages/ContractDetailsPage.jsx')) },
     // P-07
     // P-08
 ];
