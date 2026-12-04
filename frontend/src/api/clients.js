@@ -39,3 +39,14 @@ export function getClient(clientId, { signal } = {}) {
 export function updateClient(clientId, data) {
     return request(`/clients/${encodeURIComponent(clientId)}`, { method: 'PUT', body: data });
 }
+
+/**
+ * Archives or restores a client. `status` is 'ARCHIVED' or 'ACTIVE'. No request body.
+ *   POST /clients/{clientId}/archive -> 200 Client (status ARCHIVED; also when it already was)
+ *   POST /clients/{clientId}/restore -> 200 Client (status ACTIVE; also when it already was)
+ *   404 CLIENT_NOT_FOUND (unknown id or not a UUID). Clients are never deleted.
+ */
+export function setClientStatus(clientId, status) {
+    const action = status === 'ARCHIVED' ? 'archive' : 'restore';
+    return request(`/clients/${encodeURIComponent(clientId)}/${action}`, { method: 'POST' });
+}
