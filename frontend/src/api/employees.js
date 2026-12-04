@@ -41,3 +41,13 @@ export function getEmployee(employeeId, { signal } = {}) {
 export function updateEmployee(employeeId, data) {
     return request(`/employees/${encodeURIComponent(employeeId)}`, { method: 'PUT', body: data });
 }
+
+/**
+ * F-12. status 'INACTIVE' -> POST /employees/{employeeId}/deactivate, 'ACTIVE' -> POST /employees/{employeeId}/reactivate.
+ * No body. 200 Employee with the new status (also when it already had it). 404 EMPLOYEE_NOT_FOUND.
+ * Placements and history are not changed; employees are never deleted. Online only.
+ */
+export function setEmployeeStatus(employeeId, status) {
+    const action = status === 'INACTIVE' ? 'deactivate' : 'reactivate';
+    return request(`/employees/${encodeURIComponent(employeeId)}/${action}`, { method: 'POST' });
+}
