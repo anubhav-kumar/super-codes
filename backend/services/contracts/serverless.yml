@@ -1,0 +1,292 @@
+# Contracts service: client contracts and employee placements (routes under /contracts).
+# Owns the tables contracts and placements, which attendance and invoices read by their fixed names.
+# Reads the clients table (P-04) and the employees table (P-03) by their fixed names.
+# F-21 creates the service, both tables (with every GSI the P-06 features need) and the IAM for P-06;
+# F-22 to F-27 only add functions.
+service: contractor-invoicing-contracts
+
+frameworkVersion: '3'
+
+custom:
+  prefix: contractor-invoicing-${sls:stage}
+  tableArn: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/contractor-invoicing-${sls:stage}
+  # Shared CORS setting for every route (copied from services/health/serverless.yml).
+  cors:
+    origin: '*'
+    headers:
+      - Content-Type
+      - Authorization
+      - Idempotency-Key
+      - X-Amz-Date
+      - X-Api-Key
+      - X-Amz-Security-Token
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'prod'}
+  region: ${opt:region, 'ap-south-1'}
+  deploymentMethod: direct
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  apiGateway:
+    restApiId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiId}
+    restApiRootResourceId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiRootResourceId}
+  environment:
+    STAGE: ${sls:stage}
+    USERS_TABLE: ${self:custom.prefix}-users
+    SESSIONS_TABLE: ${self:custom.prefix}-sessions
+    CONTRACTS_TABLE: ${self:custom.prefix}-contracts
+    PLACEMENTS_TABLE: ${self:custom.prefix}-placements
+    CLIENTS_TABLE: ${self:custom.prefix}-clients
+    EMPLOYEES_TABLE: ${self:custom.prefix}-employees
+  iam:
+    role:
+      statements:
+        # Every service: authentication reads (common/auth).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+          Resource:
+            - ${self:custom.tableArn}-users
+            - ${self:custom.tableArn}-sessions
+        # Own tables (backend plan section 5, P-06): create (F-21), list via byClient / byAll (F-22),
+        # details via byContract (F-23), placements (F-25, F-26), edit/end in a transaction (F-24),
+        # employee placements via byEmployee (F-27). No P-06 route deletes, so no DeleteItem.
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:Query
+            - dynamodb:ConditionCheckItem
+            - dynamodb:BatchGetItem
+          Resource:
+            - ${self:custom.tableArn}-contracts
+            - ${self:custom.tableArn}-contracts/index/*
+            - ${self:custom.tableArn}-placements
+            - ${self:custom.tableArn}-placements/index/*
+        # Reads of other services' tables: client checks and names/currency (clients, P-04),
+        # employee checks, names and codes (employees, P-03).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:BatchGetItem
+          Resource:
+            - ${self:custom.tableArn}-clients
+            - ${self:custom.tableArn}-employees
+
+package:
+  patterns:
+    - '!node_modules/**'
+    - '!tests/**'
+    - '!package-lock.json'
+
+layers:
+  common:
+    path: ../../libs/common
+    name: ${self:service}-${sls:stage}-common
+    description: contractor-invoicing common layer (common modules + vendored AWS SDK v3)
+    compatibleRuntimes:
+      - nodejs20.x
+
+functions:
+  # F-21 Create a contract for a client
+  create:
+    handler: handlers/create.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-22 List contracts
+  list:
+    handler: handlers/list.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts
+          method: get
+          cors: ${self:custom.cors}
+
+  # F-23 View contract details
+  get:
+    handler: handlers/get.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/{contractId}
+          method: get
+          cors: ${self:custom.cors}
+
+  # F-24 Edit a contract
+  update:
+    handler: handlers/update.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/{contractId}
+          method: put
+          cors: ${self:custom.cors}
+
+  # F-24 End a contract (chunked TransactWriteItems; no extra IAM: UpdateItem covers transaction updates)
+  end:
+    handler: handlers/end.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/{contractId}/end
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-25 Onboard an employee onto a contract. One TransactWriteItems: Put placement, ConditionCheck contract,
+  # Update the employee guard item (placements table). No extra IAM: PutItem, UpdateItem, ConditionCheckItem
+  # and BatchGetItem on own tables are granted above.
+  createPlacement:
+    handler: handlers/createPlacement.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/{contractId}/placements
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-27 Employee placements on employee details. Query byEmployee on placements, BatchGetItem on contracts
+  # and clients, GetItem on employees: all granted above, no extra IAM. The static resource
+  # contracts/placements (also the parent of F-26's routes) takes precedence over contracts/{contractId}
+  # in API Gateway, so this GET never reaches the F-23 handler.
+  listPlacements:
+    handler: handlers/listPlacements.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/placements
+          method: get
+          cors: ${self:custom.cors}
+
+  # F-26 Edit a placement. One TransactWriteItems: conditional Update of the placement, ConditionCheck on the
+  # contract, versioned Update of the employee guard item. No extra IAM (UpdateItem, ConditionCheckItem,
+  # BatchGetItem on own tables are granted above).
+  updatePlacement:
+    handler: handlers/updatePlacement.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/placements/{placementId}
+          method: put
+          cors: ${self:custom.cors}
+
+  # F-26 End a placement (same transaction as updatePlacement).
+  endPlacement:
+    handler: handlers/endPlacement.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/placements/{placementId}/end
+          method: post
+          cors: ${self:custom.cors}
+
+resources:
+  Resources:
+    ContractsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-contracts
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: clientId
+            AttributeType: S
+          - AttributeName: listPk
+            AttributeType: S
+          - AttributeName: startDate
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          # Contracts of a client, newest start first (F-22 ?clientId=).
+          - IndexName: byClient
+            KeySchema:
+              - AttributeName: clientId
+                KeyType: HASH
+              - AttributeName: startDate
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+          # All contracts, newest start first (F-22): listPk = "CONTRACT".
+          - IndexName: byAll
+            KeySchema:
+              - AttributeName: listPk
+                KeyType: HASH
+              - AttributeName: startDate
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+
+    # Created now with all its GSIs (CloudFormation adds at most one GSI per table update);
+    # first written by F-25.
+    PlacementsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-placements
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: contractId
+            AttributeType: S
+          - AttributeName: employeeId
+            AttributeType: S
+          - AttributeName: clientId
+            AttributeType: S
+          - AttributeName: startDate
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          # Placements of a contract (F-23, F-24, F-25 overlap check).
+          - IndexName: byContract
+            KeySchema:
+              - AttributeName: contractId
+                KeyType: HASH
+              - AttributeName: startDate
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+          # Placements of an employee (F-27).
+          - IndexName: byEmployee
+            KeySchema:
+              - AttributeName: employeeId
+                KeyType: HASH
+              - AttributeName: startDate
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+          # Placements of a client active in a month (attendance P-07, invoices P-08).
+          - IndexName: byClient
+            KeySchema:
+              - AttributeName: clientId
+                KeyType: HASH
+              - AttributeName: startDate
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL

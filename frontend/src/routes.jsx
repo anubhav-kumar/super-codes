@@ -28,6 +28,12 @@ export const ROUTES = [
     { path: '/employees/:employeeId/salaries/new', Page: lazy(() => import('./pages/SalaryNewPage.jsx')) },
     { path: '/employees/:employeeId/salaries/:salaryId/edit', Page: lazy(() => import('./pages/SalaryEditPage.jsx')) },
     // P-06
+    { path: '/contracts/new', Page: lazy(() => import('./pages/ContractNewPage.jsx')) },
+    { path: '/contracts', Page: lazy(() => import('./pages/ContractsPage.jsx')) },
+    { path: '/contracts/:contractId', Page: lazy(() => import('./pages/ContractDetailsPage.jsx')) },
+    { path: '/contracts/:contractId/edit', Page: lazy(() => import('./pages/ContractEditPage.jsx')) },
+    { path: '/contracts/:contractId/placements/new', Page: lazy(() => import('./pages/PlacementNewPage.jsx')) },
+    { path: '/contracts/:contractId/placements/:placementId/edit', Page: lazy(() => import('./pages/PlacementEditPage.jsx')) },
     // P-07
     // P-08
 ];

@@ -7,9 +7,11 @@ export const EMPLOYEE_DETAIL_SECTIONS = [
     // P-05
     { id: 'salary', order: 10, Component: lazy(() => import('./components/salary/EmployeeSalarySection.jsx')) },
     // P-06
+    { id: 'placements', order: 20, Component: lazy(() => import('./components/placements/EmployeePlacementsSection.jsx')) },
 ];
 
 export const CLIENT_DETAIL_SECTIONS = [
     // P-06
+    { id: 'contracts', order: 10, Component: lazy(() => import('./components/contracts/ClientContractsSection.jsx')) },
     // P-08
 ];

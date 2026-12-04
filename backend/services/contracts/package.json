@@ -1,0 +1,7 @@
+{
+  "name": "contractor-invoicing-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Contracts service: client contracts and employee placements (tables contracts, placements)",
+  "license": "UNLICENSED"
+}
