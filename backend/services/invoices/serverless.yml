@@ -177,6 +177,31 @@ functions:
           method: get
           cors: ${self:custom.cors}
 
+  # F-36 Edit a draft invoice (manual lines and notes). GetItem + conditional UpdateItem on invoices (+ agency and
+  # client GetItem for the response); IAM already granted by F-32.
+  update:
+    handler: handlers/update.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}
+          method: put
+          cors: ${self:custom.cors}
+
+  # F-36 Recalculate a draft invoice: the same reads as F-32 generate (client, placements, contracts, employees,
+  # attendance), then a conditional UpdateItem on invoices; IAM already granted by F-32. 15 s like generate.
+  recalculate:
+    handler: handlers/recalculate.handler
+    timeout: 15
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}/recalculate
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     # Created now with every GSI P-08 and P-09 need (CloudFormation adds at most one GSI per table update).

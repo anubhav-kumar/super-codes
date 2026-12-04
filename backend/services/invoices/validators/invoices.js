@@ -6,13 +6,17 @@
  * generateMonthBody: the body of POST /invoices/generate-month (F-33).
  * listQuery: the query string of GET /invoices (F-34).
  * pathInvoiceId: the {invoiceId} path parameter of the routes on one invoice (F-35 onwards).
+ * updateBody: the body of PUT /invoices/{invoiceId} (F-36).
  */
 
-const { validate, pageParams, uuid, month, enumOf } = require('common/validate');
+const { validate, pageParams, uuid, month, enumOf, string, decimal, array, object } = require('common/validate');
 const { decodeToken } = require('common/database');
-const { isAppError, validationFailed, notFound } = require('common/errors');
+const { isAppError, validationFailed, notFound, conflict } = require('common/errors');
 const { isUuid } = require('common/ids');
-const { STATUS } = require('../models/invoice');
+const { STATUS, MAX_MANUAL_LINES } = require('../models/invoice');
+const { manualLineAmount } = require('../utils/billing');
+
+const MONEY_MAX = 999999999.99;
 
 /** { id (lowercase), clientId (lowercase), billingMonth } or 400 VALIDATION_FAILED. Other fields are ignored. */
 function generateBody(body) {
@@ -112,4 +116,51 @@ function pathInvoiceId(params) {
     return value.toLowerCase();
 }
 
-module.exports = { generateBody, generateMonthBody, listQuery, invoiceNotFound, pathInvoiceId };
+/** 409 for a change to an ISSUED or CANCELLED invoice (F-36; also usable by F-37 and F-38). */
+const invoiceNotDraft = () => conflict('INVOICE_NOT_DRAFT', 'This invoice is no longer a draft');
+
+const manualLine = object({
+    lineId: uuid(),
+    description: string({ max: 200 }),
+    quantity: decimal({ min: 0, exclusiveMin: true, max: 100000, places: 2 }),
+    unitAmount: decimal({ min: -MONEY_MAX, max: MONEY_MAX, places: 2 }),
+});
+
+/**
+ * PUT /invoices/{invoiceId} body (F-36): full replace of manualLines and notes.
+ *   notes        string, at most 2000 characters; missing, null or blank = no notes (cleared)
+ *   manualLines  required list of 0-50 lines with unique lineIds:
+ *                { lineId: uuid, description: 1-200, quantity: > 0 and <= 100000 (2 decimals),
+ *                  unitAmount: -999999999.99 to 999999999.99 (2 decimals, negative = discount) }
+ *                and round2(quantity x unitAmount) within -999999999.99 to 999999999.99 (the money range).
+ * Other fields (amounts, totals, calculatedLines, status ...) are ignored.
+ * -> { notes | null, manualLines: [{ lineId (lowercase), description, quantity, unitAmount }] }
+ *    or 400 VALIDATION_FAILED listing every bad field.
+ */
+function updateBody(body) {
+    const input = validate(body, {
+        notes: string({ max: 2000, optional: true }),
+        manualLines: array(manualLine, { max: MAX_MANUAL_LINES, unique: (line) => line && line.lineId }),
+    });
+    const problems = [];
+    input.manualLines.forEach((line, i) => {
+        if (Math.abs(manualLineAmount(line)) > MONEY_MAX) {
+            problems.push({
+                field: `manualLines[${i}]`,
+                message: `amount (quantity x unitAmount) must be between -${MONEY_MAX} and ${MONEY_MAX}`,
+            });
+        }
+    });
+    if (problems.length > 0) throw validationFailed(problems);
+    return input;
+}
+
+module.exports = {
+    generateBody,
+    generateMonthBody,
+    listQuery,
+    invoiceNotFound,
+    invoiceNotDraft,
+    pathInvoiceId,
+    updateBody,
+};
