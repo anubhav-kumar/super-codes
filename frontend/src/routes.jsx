@@ -6,6 +6,7 @@ export const ROUTES = [
     // P-00
     { path: '/', public: true, Page: lazy(() => import('./pages/HomePage.jsx')) }, // coming soon; P-01 makes it protected
     // P-01
+    { path: '/setup', public: true, Page: lazy(() => import('./pages/FirstSetupPage.jsx')) },
     // P-02
     // P-03
     // P-04

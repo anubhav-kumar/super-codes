@@ -34,13 +34,24 @@ export default defineConfig(({ mode }) => {
     const apiBaseUrl = (env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
     const appName = env.VITE_APP_NAME || DEFAULT_APP_NAME;
 
-    const apiRules = apiBaseUrl
+    // Rules that must come before the image rule and the API NetworkFirst rule.
+    const networkOnlyRules = apiBaseUrl
         ? [
               // Health must always hit the network: a cached "API online" would be misleading.
               {
                   urlPattern: new RegExp(`^${escapeRegExp(apiBaseUrl)}/health(?:[/?#]|$)`),
                   handler: 'NetworkOnly',
               },
+              // Auth state must never come from the cache (frontend-architecture.md 8.6).
+              {
+                  urlPattern: new RegExp(`^${escapeRegExp(apiBaseUrl)}/auth/(?:setup-status|me)(?:[/?#]|$)`),
+                  handler: 'NetworkOnly',
+              },
+          ]
+        : [];
+
+    const apiRules = apiBaseUrl
+        ? [
               {
                   urlPattern: new RegExp(`^${escapeRegExp(apiBaseUrl)}/`),
                   method: 'GET',
@@ -84,7 +95,7 @@ export default defineConfig(({ mode }) => {
                     navigateFallback: '/index.html',
                     cleanupOutdatedCaches: true,
                     runtimeCaching: [
-                        ...apiRules.slice(0, 1), // NetworkOnly /health first
+                        ...networkOnlyRules, // NetworkOnly /health and auth state first
                         {
                             urlPattern: ({ request }) => request.destination === 'image',
                             handler: 'CacheFirst',
@@ -94,7 +105,7 @@ export default defineConfig(({ mode }) => {
                                 cacheableResponse: { statuses: [0, 200] }, // 0: cross-origin images from the files CDN
                             },
                         },
-                        ...apiRules.slice(1),
+                        ...apiRules,
                     ],
                 },
             }),
