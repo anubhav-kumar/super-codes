@@ -1,19 +1,18 @@
 'use strict';
 
-const { logger, http } = require('common');
+const { handler, http, errors } = require('common');
 
 /**
- * GET /health?clientTs=<ISO timestamp>
+ * GET /health?clientTs=<ISO timestamp>                       (no auth)
  * 200 { status, serverTimestamp, clientTimestamp }  (clientTimestamp is null when clientTs is missing)
- * 400 when clientTs is present but not a valid timestamp.
+ * 400 VALIDATION_FAILED when clientTs is present but not a valid timestamp.
  */
-module.exports.handler = async (event) => {
-    try {
-        const params = (event && event.queryStringParameters) || {};
-        const clientTs = Object.prototype.hasOwnProperty.call(params, 'clientTs') ? params.clientTs : undefined;
+module.exports.handler = handler.wrap(
+    async ({ query }) => {
+        const clientTs = Object.prototype.hasOwnProperty.call(query, 'clientTs') ? query.clientTs : undefined;
 
         if (clientTs !== undefined && (clientTs === null || clientTs === '' || Number.isNaN(Date.parse(clientTs)))) {
-            return http.badRequest('clientTs must be a valid ISO 8601 timestamp');
+            throw errors.validationFailed([{ field: 'clientTs', message: 'must be a valid ISO 8601 timestamp' }]);
         }
 
         return http.ok(
@@ -24,8 +23,6 @@ module.exports.handler = async (event) => {
             },
             { 'Cache-Control': 'no-store' }
         );
-    } catch (err) {
-        logger.error('health check failed', { error: err.message });
-        return http.serverError();
-    }
-};
+    },
+    { auth: false }
+);

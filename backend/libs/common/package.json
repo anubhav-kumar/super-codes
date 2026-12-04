@@ -1,7 +1,16 @@
 {
   "name": "contractor-invoicing-common-layer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Common Lambda layer source. Code lives in nodejs/node_modules/common and is imported as require('common').",
-  "license": "UNLICENSED"
+  "description": "Common Lambda layer source. Code lives in nodejs/node_modules/common and is imported as require('common'). The AWS SDK packages below are vendored (committed) into nodejs/node_modules by `npm run vendor`, because the deploy does not run npm install.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "vendor": "node ../../scripts/vendor-common-deps.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1184.0",
+    "@aws-sdk/client-s3": "3.1184.0",
+    "@aws-sdk/lib-dynamodb": "3.1184.0",
+    "@aws-sdk/s3-request-presigner": "3.1184.0"
+  }
 }
