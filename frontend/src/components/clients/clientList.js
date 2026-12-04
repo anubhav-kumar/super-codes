@@ -19,3 +19,20 @@ export function sortedClients(data) {
 export function clientSubtitle(client) {
     return [countryName(client.country), client.billingCurrency].filter(Boolean).join(' · ');
 }
+
+const percentFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
+/** ({ taxLabel: 'VAT', taxRate: 15 }) -> "VAT 15%". The rate is a percentage (15 means 15 %). */
+export function clientTaxLabel(client) {
+    const rate = Number(client.taxRate);
+    const percent = client.taxRate === null || client.taxRate === undefined || !Number.isFinite(rate)
+        ? ''
+        : `${percentFormat.format(rate)}%`;
+    return [client.taxLabel, percent].filter(Boolean).join(' ');
+}
+
+/** 30 -> "30 days", 1 -> "1 day". */
+export function paymentTermsLabel(days) {
+    if (days === null || days === undefined || days === '') return '';
+    return Number(days) === 1 ? '1 day' : `${days} days`;
+}

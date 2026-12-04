@@ -20,3 +20,13 @@ export function createClient(data) {
 export function listClients({ signal } = {}) {
     return requestAllPages('/clients?status=ALL&limit=500', { signal });
 }
+
+/**
+ * GET /clients/{clientId} -> 200 Client, or 404 CLIENT_NOT_FOUND (also for an id that is not a UUID).
+ * Client: { id, companyName, country, billingAddress, contactName, contactEmail, contactPhone,
+ *   taxRegistrationNumber, billingCurrency, taxLabel, taxRate (percent, 15 = 15 %), paymentTermsDays,
+ *   status: 'ACTIVE' | 'ARCHIVED', notes, createdAt, updatedAt }. Optional fields are null when empty.
+ */
+export function getClient(clientId, { signal } = {}) {
+    return request(`/clients/${encodeURIComponent(clientId)}`, { signal });
+}
