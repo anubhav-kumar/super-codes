@@ -5,11 +5,13 @@
  * generateBody: the body of POST /invoices (F-32).
  * generateMonthBody: the body of POST /invoices/generate-month (F-33).
  * listQuery: the query string of GET /invoices (F-34).
+ * pathInvoiceId: the {invoiceId} path parameter of the routes on one invoice (F-35 onwards).
  */
 
 const { validate, pageParams, uuid, month, enumOf } = require('common/validate');
 const { decodeToken } = require('common/database');
-const { isAppError, validationFailed } = require('common/errors');
+const { isAppError, validationFailed, notFound } = require('common/errors');
+const { isUuid } = require('common/ids');
 const { STATUS } = require('../models/invoice');
 
 /** { id (lowercase), clientId (lowercase), billingMonth } or 400 VALIDATION_FAILED. Other fields are ignored. */
@@ -98,4 +100,16 @@ function listQuery(query) {
     };
 }
 
-module.exports = { generateBody, generateMonthBody, listQuery };
+const invoiceNotFound = () => notFound('INVOICE_NOT_FOUND', 'Invoice not found');
+
+/**
+ * The lowercase {invoiceId} path parameter. A value that is not a UUID (including a guard item id such as
+ * SLOT#... or NUMBER#...) is 404 INVOICE_NOT_FOUND, as for clients (plan section 1.2).
+ */
+function pathInvoiceId(params) {
+    const value = params && params.invoiceId;
+    if (!isUuid(value)) throw invoiceNotFound();
+    return value.toLowerCase();
+}
+
+module.exports = { generateBody, generateMonthBody, listQuery, invoiceNotFound, pathInvoiceId };
