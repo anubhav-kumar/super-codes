@@ -1,0 +1,7 @@
+{
+  "name": "contractor-invoicing-clients",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Clients service: add, list, view, edit, archive and restore clients (table clients)",
+  "license": "UNLICENSED"
+}
