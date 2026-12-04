@@ -1,4 +1,4 @@
-import { request } from './client.js';
+import { request, requestAllPages } from './client.js';
 
 /** Placements (API contract P-06, service contracts: /contracts/.../placements). Every call sends the token. */
 
@@ -42,4 +42,17 @@ export function endPlacement(placementId, endDate) {
         method: 'POST',
         body: { endDate },
     });
+}
+
+/**
+ * F-27. GET /contracts/placements?employeeId={employeeId} -> { items: [Placement], nextToken: null } (unpaged; read
+ * through requestAllPages, which stops at the null nextToken). Every placement of the employee on every contract
+ * (current and past, ACTIVE and ENDED contracts), startDate newest first; the device puts current ones first
+ * (utils/placements.js currentFirst). An unknown employee gives []. 400 VALIDATION_FAILED (employeeId missing or
+ * not a UUID). contractReference, clientName, currency, employeeName and employeeCode are read live and are null
+ * when the record is missing. Read through an eventually consistent index, so a placement written a moment ago may
+ * show a moment later. One GET with a stable URL, so an employee opened once is readable offline.
+ */
+export function listEmployeePlacements(employeeId, { signal } = {}) {
+    return requestAllPages(`/contracts/placements?employeeId=${encodeURIComponent(employeeId)}`, { signal });
 }

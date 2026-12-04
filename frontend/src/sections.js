@@ -6,6 +6,7 @@ import { lazy } from 'react';
 export const EMPLOYEE_DETAIL_SECTIONS = [
     // P-05
     // P-06
+    { id: 'placements', order: 20, Component: lazy(() => import('./components/placements/EmployeePlacementsSection.jsx')) },
 ];
 
 export const CLIENT_DETAIL_SECTIONS = [
