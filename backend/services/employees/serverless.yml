@@ -1,0 +1,118 @@
+# Employees service: add, list, view, edit, deactivate employees (routes under /employees).
+# Owns the table employees, which salaries, contracts, attendance and invoices read by name.
+# Later P-03 features (F-09 to F-12) add their functions below; the table, GSI and IAM already cover them.
+# Employee bank details and contact data are personal data: authenticated routes only, never logged.
+service: contractor-invoicing-employees
+
+frameworkVersion: '3'
+
+custom:
+  prefix: contractor-invoicing-${sls:stage}
+  tableArn: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/contractor-invoicing-${sls:stage}
+  # Shared CORS setting for every route (copied from services/health/serverless.yml).
+  cors:
+    origin: '*'
+    headers:
+      - Content-Type
+      - Authorization
+      - Idempotency-Key
+      - X-Amz-Date
+      - X-Api-Key
+      - X-Amz-Security-Token
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'prod'}
+  region: ${opt:region, 'ap-south-1'}
+  deploymentMethod: direct
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  apiGateway:
+    restApiId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiId}
+    restApiRootResourceId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiRootResourceId}
+  environment:
+    STAGE: ${sls:stage}
+    USERS_TABLE: ${self:custom.prefix}-users
+    SESSIONS_TABLE: ${self:custom.prefix}-sessions
+    EMPLOYEES_TABLE: ${self:custom.prefix}-employees
+  iam:
+    role:
+      statements:
+        # Every service: authentication reads (common/auth.authenticate).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+          Resource:
+            - ${self:custom.tableArn}-users
+            - ${self:custom.tableArn}-sessions
+        # Own table (backend plan section 5, P-03), including the byName GSI for the list (F-09).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:ConditionCheckItem
+          Resource:
+            - ${self:custom.tableArn}-employees
+            - ${self:custom.tableArn}-employees/index/*
+
+package:
+  patterns:
+    - '!node_modules/**'
+    - '!tests/**'
+    - '!package-lock.json'
+
+layers:
+  common:
+    path: ../../libs/common
+    name: ${self:service}-${sls:stage}-common
+    description: contractor-invoicing common layer (common modules + vendored AWS SDK v3)
+    compatibleRuntimes:
+      - nodejs20.x
+
+functions:
+  # F-08 Add an employee
+  create:
+    handler: handlers/create.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees
+          method: post
+          cors: ${self:custom.cors}
+
+resources:
+  Resources:
+    EmployeesTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-employees
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: listPk
+            AttributeType: S
+          - AttributeName: nameSort
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          # List sorted by name (F-09): listPk = "EMPLOYEE", nameSort = lower(fullName) + "#" + id.
+          # Guard items never carry listPk / nameSort, so they never appear here.
+          - IndexName: byName
+            KeySchema:
+              - AttributeName: listPk
+                KeyType: HASH
+              - AttributeName: nameSort
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
