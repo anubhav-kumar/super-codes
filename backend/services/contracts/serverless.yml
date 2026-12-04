@@ -103,6 +103,17 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-22 List contracts
+  list:
+    handler: handlers/list.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts
+          method: get
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     ContractsTable:

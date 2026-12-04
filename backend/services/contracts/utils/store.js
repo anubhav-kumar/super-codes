@@ -1,12 +1,14 @@
 'use strict';
 
 /**
- * Reads shared by the contracts handlers: contracts (own table) and clients (P-04 table, read only).
+ * Reads shared by the contracts handlers: contracts and placements (own tables) and clients
+ * (P-04 table, read only).
  */
 
 const { errors } = require('common');
-const { doc, commands } = require('common/database');
+const { doc, commands, batchGetAll } = require('common/database');
 const { CONTRACT, contractsTable } = require('../models/contract');
+const { PLACEMENT, BY_CONTRACT_INDEX, placementsTable } = require('../models/placement');
 
 const CLIENT = 'CLIENT';
 const CLIENT_STATUS = { ACTIVE: 'ACTIVE', ARCHIVED: 'ARCHIVED' };
@@ -42,4 +44,67 @@ async function requireActiveClient(id) {
     return client;
 }
 
-module.exports = { clientsTable, clientNotFound, clientArchived, getContract, getClient, requireActiveClient };
+/**
+ * The client items with these ids, as a Map id -> item (one BatchGetItem per 100 distinct ids,
+ * UnprocessedKeys retried). Ids with no client item are absent from the Map.
+ * Only the fields the Contract and Placement shapes need are read (companyName, billingCurrency).
+ */
+async function getClientsById(clientIds) {
+    const items = await batchGetAll(
+        clientsTable(),
+        [...new Set(clientIds)].map((id) => ({ id })),
+        {
+            ProjectionExpression: '#id, #entityType, #companyName, #billingCurrency',
+            ExpressionAttributeNames: {
+                '#id': 'id',
+                '#entityType': 'entityType',
+                '#companyName': 'companyName',
+                '#billingCurrency': 'billingCurrency',
+            },
+        }
+    );
+    return new Map(items.filter((item) => item.entityType === CLIENT).map((item) => [item.id, item]));
+}
+
+/**
+ * Number of placements of a contract that are current on `today` ('YYYY-MM-DD'):
+ * startDate <= today and (no endDate or endDate >= today). Query byContract with Select COUNT,
+ * following LastEvaluatedKey so the count is complete.
+ */
+async function countCurrentPlacements(contractId, today) {
+    let count = 0;
+    let ExclusiveStartKey;
+    do {
+        const out = await doc.send(
+            new commands.QueryCommand({
+                TableName: placementsTable(),
+                IndexName: BY_CONTRACT_INDEX,
+                KeyConditionExpression: '#contractId = :contractId AND #startDate <= :today',
+                FilterExpression: '#entityType = :placement AND (attribute_not_exists(#endDate) OR #endDate >= :today)',
+                ExpressionAttributeNames: {
+                    '#contractId': 'contractId',
+                    '#startDate': 'startDate',
+                    '#endDate': 'endDate',
+                    '#entityType': 'entityType',
+                },
+                ExpressionAttributeValues: { ':contractId': contractId, ':today': today, ':placement': PLACEMENT },
+                Select: 'COUNT',
+                ...(ExclusiveStartKey ? { ExclusiveStartKey } : {}),
+            })
+        );
+        count += out.Count || 0;
+        ExclusiveStartKey = out.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    return count;
+}
+
+module.exports = {
+    clientsTable,
+    clientNotFound,
+    clientArchived,
+    getContract,
+    getClient,
+    requireActiveClient,
+    getClientsById,
+    countCurrentPlacements,
+};
