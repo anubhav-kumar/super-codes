@@ -1,4 +1,4 @@
-import { request } from './client.js';
+import { request, requestAllPages } from './client.js';
 
 /** Invoices (API contract P-08, service invoices: /invoices). Every call sends the token. */
 
@@ -46,4 +46,27 @@ export function getInvoice(invoiceId, { signal } = {}) {
  */
 export function generateDrafts(billingMonth) {
     return request('/invoices/generate-month', { method: 'POST', body: { billingMonth } });
+}
+
+/**
+ * GET /invoices?month=YYYY-MM&status=ALL (F-34) -> { items: [InvoiceSummary], nextToken: null }.
+ * With a month the list is unpaged: every invoice of that month, sorted by clientName then createdAt.
+ * Always every status and every client, so one cached response per month serves the Invoices screen and all its
+ * filters offline; filtering by client and status happens on the device. requestAllPages still follows a nextToken
+ * should the server ever send one.
+ * InvoiceSummary: { id, clientId, clientName, billingMonth, status: 'DRAFT' | 'ISSUED' | 'CANCELLED',
+ *   invoiceNumber | null, issueDate | null, dueDate | null, currency, subtotal, taxAmount, total, warningCount,
+ *   createdAt, updatedAt }. 400 VALIDATION_FAILED (bad month).
+ */
+export function listInvoices({ month, signal } = {}) {
+    return requestAllPages(`/invoices?month=${encodeURIComponent(month)}&status=ALL`, { signal });
+}
+
+/**
+ * GET /invoices?clientId={clientId}&status=ALL&limit=100 (every page, following nextToken)
+ *   -> { items: [InvoiceSummary], nextToken: null }, newest billingMonth first.
+ * One client's invoices, every status and month, for the Invoices section on client details (F-34).
+ */
+export function listClientInvoices(clientId, { signal } = {}) {
+    return requestAllPages(`/invoices?clientId=${encodeURIComponent(clientId)}&status=ALL&limit=100`, { signal });
 }
