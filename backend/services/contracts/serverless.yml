@@ -160,6 +160,20 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-27 Employee placements on employee details. Query byEmployee on placements, BatchGetItem on contracts
+  # and clients, GetItem on employees: all granted above, no extra IAM. The static resource
+  # contracts/placements (also the parent of F-26's routes) takes precedence over contracts/{contractId}
+  # in API Gateway, so this GET never reaches the F-23 handler.
+  listPlacements:
+    handler: handlers/listPlacements.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/placements
+          method: get
+          cors: ${self:custom.cors}
+
   # F-26 Edit a placement. One TransactWriteItems: conditional Update of the placement, ConditionCheck on the
   # contract, versioned Update of the employee guard item. No extra IAM (UpdateItem, ConditionCheckItem,
   # BatchGetItem on own tables are granted above).

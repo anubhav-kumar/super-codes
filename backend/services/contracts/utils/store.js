@@ -8,7 +8,15 @@
 const { errors, ids } = require('common');
 const { doc, commands, batchGetAll, queryAll } = require('common/database');
 const { CONTRACT, contractsTable, toContract } = require('../models/contract');
-const { PLACEMENT, GUARD, BY_CONTRACT_INDEX, placementsTable, employeeGuardId, toPlacement } = require('../models/placement');
+const {
+    PLACEMENT,
+    GUARD,
+    BY_CONTRACT_INDEX,
+    BY_EMPLOYEE_INDEX,
+    placementsTable,
+    employeeGuardId,
+    toPlacement,
+} = require('../models/placement');
 
 const CLIENT = 'CLIENT';
 const CLIENT_STATUS = { ACTIVE: 'ACTIVE', ARCHIVED: 'ARCHIVED' };
@@ -174,6 +182,40 @@ function getContractPlacements(contractId) {
 }
 
 /**
+ * The contract items with these ids, as a Map id -> item (one BatchGetItem per 100 distinct ids,
+ * UnprocessedKeys retried). Ids with no contract item are absent from the Map.
+ * Only the field the Placement shape needs is read (reference).
+ */
+async function getContractsById(contractIds) {
+    const items = await batchGetAll(
+        contractsTable(),
+        [...new Set(contractIds)].map((id) => ({ id })),
+        {
+            ProjectionExpression: '#id, #entityType, #reference',
+            ExpressionAttributeNames: { '#id': 'id', '#entityType': 'entityType', '#reference': 'reference' },
+        }
+    );
+    return new Map(items.filter((item) => item.entityType === CONTRACT).map((item) => [item.id, item]));
+}
+
+/**
+ * Every placement item of an employee, on any contract, startDate newest first (Query byEmployee, all
+ * pages). Guard items carry no employeeId, so they never appear in this index; the entityType filter
+ * keeps the result to placements regardless.
+ */
+function getEmployeePlacements(employeeId) {
+    return queryAll({
+        TableName: placementsTable(),
+        IndexName: BY_EMPLOYEE_INDEX,
+        KeyConditionExpression: '#employeeId = :employeeId',
+        FilterExpression: '#entityType = :placement',
+        ExpressionAttributeNames: { '#employeeId': 'employeeId', '#entityType': 'entityType' },
+        ExpressionAttributeValues: { ':employeeId': employeeId, ':placement': PLACEMENT },
+        ScanIndexForward: false,
+    });
+}
+
+/**
  * ContractDetails = Contract + { placements } from a contract item, its client item (or null) and its
  * placement items (kept in the given order). Employee names and codes come from one BatchGetItem.
  */
@@ -241,6 +283,8 @@ module.exports = {
     getPlacementsById,
     getEmployeesById,
     getContractPlacements,
+    getContractsById,
+    getEmployeePlacements,
     contractDetails,
     countCurrentPlacements,
 };

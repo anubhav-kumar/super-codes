@@ -5,9 +5,10 @@
  * placementFields: the editable fields of a placement (F-25 create; F-26 edit uses the same rules).
  * newPlacement: placementFields plus the client-generated id and the employeeId (F-25).
  * Validate with validateDateRange (validators/contracts.js), which adds endDate >= startDate.
+ * employeePlacementsQuery: the query string of GET /contracts/placements (F-27).
  */
 
-const { string, uuid, date, enumOf, money } = require('common/validate');
+const { validate, string, uuid, date, enumOf, money } = require('common/validate');
 const { RATE_TYPES } = require('../models/placement');
 
 const placementFields = {
@@ -25,4 +26,12 @@ const newPlacement = {
     ...placementFields,
 };
 
-module.exports = { placementFields, newPlacement };
+/**
+ * GET /contracts/placements query: employeeId (required uuid). Returns { employeeId } (lowercase) or throws
+ * 400 VALIDATION_FAILED. Other query parameters are ignored.
+ */
+function employeePlacementsQuery(query) {
+    return validate(query, { employeeId: uuid() });
+}
+
+module.exports = { placementFields, newPlacement, employeePlacementsQuery };
