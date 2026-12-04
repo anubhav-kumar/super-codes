@@ -1,7 +1,7 @@
 # Agency service: agency profile, invoice settings and logo (routes under /agency).
 # Owns the table agency (one item, id "PROFILE"). The invoices service (P-08) reads it and
 # updates nextInvoiceNumber when an invoice is issued.
-# F-07 (logo upload) adds FILES_BUCKET, the s3:PutObject statement on agency/* and its functions below.
+# Logo files (F-07) go to the storage stack's bucket under agency/ only; they are never overwritten or deleted.
 service: contractor-invoicing-agency
 
 frameworkVersion: '3'
@@ -9,6 +9,7 @@ frameworkVersion: '3'
 custom:
   prefix: contractor-invoicing-${sls:stage}
   tableArn: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/contractor-invoicing-${sls:stage}
+  filesBucket: ${cf:contractor-invoicing-storage-${sls:stage}.FilesBucketName}
   # Shared CORS setting for every route (copied from services/health/serverless.yml).
   cors:
     origin: '*'
@@ -39,6 +40,8 @@ provider:
     AGENCY_TABLE: ${self:custom.prefix}-agency
     # logoUrl = FILES_BASE_URL + "/" + logoKey (common/s3.fileUrl)
     FILES_BASE_URL: ${cf:contractor-invoicing-storage-${sls:stage}.FilesBaseUrl}
+    # Bucket the logo upload URLs are signed for (common/s3.createUploadUrl)
+    FILES_BUCKET: ${self:custom.filesBucket}
   iam:
     role:
       statements:
@@ -57,6 +60,13 @@ provider:
             - dynamodb:UpdateItem
           Resource:
             - ${self:custom.tableArn}-agency
+        # Logo uploads (F-07): pre-signed PUT URLs are signed with this role. Own prefix only,
+        # no s3:DeleteObject (old logos are kept for issued invoices).
+        - Effect: Allow
+          Action:
+            - s3:PutObject
+          Resource:
+            - arn:aws:s3:::${self:custom.filesBucket}/agency/*
 
 package:
   patterns:
@@ -91,6 +101,27 @@ functions:
     events:
       - http:
           path: agency/profile
+          method: put
+          cors: ${self:custom.cors}
+
+  # F-07 Upload agency logo
+  createLogoUpload:
+    handler: handlers/createLogoUpload.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: agency/logo-uploads
+          method: post
+          cors: ${self:custom.cors}
+
+  putLogo:
+    handler: handlers/putLogo.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: agency/logo
           method: put
           cors: ${self:custom.cors}
 

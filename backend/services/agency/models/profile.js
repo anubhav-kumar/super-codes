@@ -120,4 +120,29 @@ function profileUpdate(input, now) {
     };
 }
 
-module.exports = { PROFILE_ID, ENTITY_TYPE, DEFAULTS, agencyTable, toProfile, profileUpdate };
+/**
+ * UpdateItem input for PUT /agency/logo: SET logoKey (or REMOVE it when null). Touches nothing else
+ * but entityType, createdAt (if_not_exists) and updatedAt, so it works before the profile is saved.
+ */
+function logoUpdate(logoKey, now) {
+    const names = { '#entityType': 'entityType', '#createdAt': 'createdAt', '#updatedAt': 'updatedAt', '#logoKey': 'logoKey' };
+    const values = { ':entityType': ENTITY_TYPE, ':now': now };
+    const set = ['#entityType = :entityType', '#createdAt = if_not_exists(#createdAt, :now)', '#updatedAt = :now'];
+    let remove = '';
+    if (logoKey) {
+        values[':logoKey'] = logoKey;
+        set.push('#logoKey = :logoKey');
+    } else {
+        remove = ' REMOVE #logoKey';
+    }
+    return {
+        TableName: agencyTable(),
+        Key: { id: PROFILE_ID },
+        UpdateExpression: `SET ${set.join(', ')}${remove}`,
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+        ReturnValues: 'ALL_NEW',
+    };
+}
+
+module.exports = { PROFILE_ID, ENTITY_TYPE, DEFAULTS, agencyTable, toProfile, profileUpdate, logoUpdate };
