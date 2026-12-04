@@ -216,6 +216,32 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-38 Cancel an issued invoice. Consistent GetItem on invoices, then one TransactWriteItems: Update the invoice
+  # to CANCELLED (if still the ISSUED invoice read) + Delete the SLOT# guard (if it still points to this invoice).
+  # IAM already granted by F-32 (UpdateItem / DeleteItem on invoices). NUMBER# guard and agency are not touched.
+  cancel:
+    handler: handlers/cancel.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}/cancel
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-38 Delete a draft invoice. Consistent GetItem on invoices, then one TransactWriteItems: Delete the invoice
+  # (if still the DRAFT read) + Delete the SLOT# guard (if it still points to this invoice). IAM already granted
+  # by F-32 (DeleteItem on invoices).
+  remove:
+    handler: handlers/remove.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}
+          method: delete
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     # Created now with every GSI P-08 and P-09 need (CloudFormation adds at most one GSI per table update).

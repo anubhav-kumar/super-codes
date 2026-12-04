@@ -110,6 +110,23 @@ function agencyNextNumberUpdate(readNumber, now) {
 }
 
 /**
+ * TransactWriteItems Delete of the slot guard SLOT#<clientId>#<month> of an invoice (F-38 cancel and draft delete),
+ * so a new draft can be generated for that client and month. Only while it still points to this invoice; a slot
+ * that is already gone is fine (deleting a missing item is a no-op). The NUMBER# guard is never touched.
+ */
+function slotRelease(invoice) {
+    return {
+        Delete: {
+            TableName: invoicesTable(),
+            Key: { id: slotId(invoice.clientId, invoice.billingMonth) },
+            ConditionExpression: 'attribute_not_exists(#id) OR #invoiceId = :invoiceId',
+            ExpressionAttributeNames: { '#id': 'id', '#invoiceId': 'invoiceId' },
+            ExpressionAttributeValues: { ':invoiceId': invoice.id },
+        },
+    };
+}
+
+/**
  * Every placement item of a client active at any time in the month: Query byClient clientId = :c AND
  * startDate <= :monthEnd, filtered on endDate absent or >= :monthStart (all pages). Guard items of the
  * placements table carry no clientId, so they never appear in the index; the entityType filter is a safety net.
@@ -184,6 +201,7 @@ module.exports = {
     getActiveClients,
     getAgencyProfile,
     agencyNextNumberUpdate,
+    slotRelease,
     getClientPlacementsInRange,
     getContractsById,
     getEmployeesById,

@@ -6,7 +6,8 @@
  *   Invoice item: { id, entityType: 'INVOICE', clientId, clientName, billingMonth, status, invoiceNumber?,
  *                   issueDate?, dueDate?, currency, calculatedLines: [...], manualLines: [...], subtotal,
  *                   taxLabel, taxRate, taxAmount, total, notes?, warnings: [...], agencySnapshot?,
- *                   clientSnapshot?, calculatedAt, issuedAt?, cancelledAt?, cancelReason?, createdAt, updatedAt }
+ *                   clientSnapshot?, calculatedAt, issuedAt?, cancelledAt?, cancelReason?, cancelledBy? (user id,
+ *                   stored only, F-38), createdAt, updatedAt }
  *     GSIs: byMonth (billingMonth, createdAt), byClient (clientId, billingMonth).
  *
  *   Slot guard:   { id: 'SLOT#<clientId>#<YYYY-MM>', entityType: 'GUARD', invoiceId, createdAt }

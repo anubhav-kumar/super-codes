@@ -8,6 +8,7 @@
  * pathInvoiceId: the {invoiceId} path parameter of the routes on one invoice (F-35 onwards).
  * updateBody: the body of PUT /invoices/{invoiceId} (F-36).
  * issueBody: the body of POST /invoices/{invoiceId}/issue (F-37).
+ * cancelBody: the body of POST /invoices/{invoiceId}/cancel (F-38).
  */
 
 const { validate, pageParams, uuid, month, date, enumOf, string, decimal, array, object } = require('common/validate');
@@ -118,8 +119,8 @@ function pathInvoiceId(params) {
     return value.toLowerCase();
 }
 
-/** 409 for a change to an ISSUED or CANCELLED invoice (F-36; also usable by F-37 and F-38). */
-const invoiceNotDraft = () => conflict('INVOICE_NOT_DRAFT', 'This invoice is no longer a draft');
+/** 409 for a change to an ISSUED or CANCELLED invoice (F-36, F-37; F-38 delete passes its own message). */
+const invoiceNotDraft = (message = 'This invoice is no longer a draft') => conflict('INVOICE_NOT_DRAFT', message);
 
 const manualLine = object({
     lineId: uuid(),
@@ -181,6 +182,27 @@ const invoiceNumberTaken = (invoiceNumber) =>
         `Invoice number ${invoiceNumber} is already used. Raise the next invoice number in the agency profile`
     );
 
+/** Longest cancel reason (API contract: 1-500 characters after trim). */
+const MAX_CANCEL_REASON = 500;
+
+/**
+ * POST /invoices/{invoiceId}/cancel body (F-38): { reason: string, 1-500 characters after trim } (required).
+ * -> { reason } (trimmed) or 400 VALIDATION_FAILED. Other fields are ignored.
+ */
+function cancelBody(body) {
+    return validate(body, { reason: string({ max: MAX_CANCEL_REASON }) });
+}
+
+/** 409 for a cancel of an invoice that is not ISSUED (F-38): a DRAFT (delete it instead) or already CANCELLED. */
+function invoiceNotIssued(status) {
+    return conflict(
+        'INVOICE_NOT_ISSUED',
+        status === STATUS.CANCELLED
+            ? 'This invoice is already cancelled'
+            : 'Only an issued invoice can be cancelled. Delete a draft instead'
+    );
+}
+
 module.exports = {
     generateBody,
     generateMonthBody,
@@ -193,4 +215,6 @@ module.exports = {
     invoiceEmpty,
     agencyProfileMissing,
     invoiceNumberTaken,
+    cancelBody,
+    invoiceNotIssued,
 };
