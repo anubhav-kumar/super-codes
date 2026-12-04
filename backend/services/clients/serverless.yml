@@ -95,6 +95,17 @@ functions:
           method: get
           cors: ${self:custom.cors}
 
+  # F-15 View client details
+  getClient:
+    handler: handlers/getClient.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: clients/{clientId}
+          method: get
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     ClientsTable:
