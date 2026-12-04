@@ -5,6 +5,10 @@ import { Home, CalendarCheck, Receipt, Users, Building2, FileText, UserCog, Land
 // Example: { to: '/employees', label: 'Employees', icon: Users, order: 40, mobile: 'bar' },
 export const NAV_ITEMS = [
     // P-01
+    { to: '/', label: 'Home', icon: Home, order: 10, mobile: 'hidden' },
+    { to: '/sign-out', label: 'Sign out', icon: LogOut, order: 99, mobile: 'more' },
+    { to: '/team', label: 'Team', icon: UserCog, order: 80, mobile: 'more' },
+    { to: '/account/password', label: 'Change password', icon: KeyRound, order: 90, mobile: 'more' },
     // P-02
     // P-03
     // P-04

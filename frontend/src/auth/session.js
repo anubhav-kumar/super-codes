@@ -5,9 +5,9 @@
  * so a sign-in survives app restarts. The API sends it as `Authorization: Bearer <token>`.
  *
  *   getSession()        -> the session, or null when signed out or past expiresAt
- *   setSession(s)       -> async; wipes the `api-get` cache and IndexedDB first when a different user signs in
+ *   setSession(s)       -> async; wipes the runtime caches and IndexedDB first when a different user signs in
  *   clearSession(reason)-> drops only the token (expired or revoked): cached data and the outbox stay
- *   signOut()           -> async; clearSession(), then deletes the `api-get` cache and clears IndexedDB
+ *   signOut()           -> async; clearSession(), then deletes every runtime cache and clears IndexedDB
  *   subscribeSession(l) -> called after any change; returns an unsubscribe function
  *   takeSessionEndReason() -> 'expired' once after the API rejected the token, then null
  */
@@ -16,7 +16,8 @@ import { clearAll } from '../offline/db.js';
 const SESSION_KEY = 'ci.session';
 const LAST_USER_KEY = 'ci.lastUserId';
 const REASON_KEY = 'ci.sessionEndReason';
-const API_CACHE = 'api-get';
+// Workbox's precache holds only the app shell (no user data) and must survive, so the app still opens offline.
+const PRECACHE_PREFIX = 'workbox-precache';
 
 const listeners = new Set();
 
@@ -84,9 +85,16 @@ export function subscribeSession(listener) {
     return () => listeners.delete(listener);
 }
 
+/**
+ * Deletes everything on the device that can hold user data: every runtime cache (`api-get`, `images`
+ * and any added later) and the IndexedDB data store and outbox. Only the Workbox precache is kept.
+ */
 async function wipeLocalData() {
     try {
-        if (typeof caches !== 'undefined') await caches.delete(API_CACHE);
+        if (typeof caches !== 'undefined') {
+            const names = await caches.keys();
+            await Promise.all(names.filter((n) => !n.startsWith(PRECACHE_PREFIX)).map((n) => caches.delete(n)));
+        }
     } catch {
         // Cache Storage unavailable (e.g. private mode): nothing to delete.
     }
@@ -99,7 +107,7 @@ async function wipeLocalData() {
 
 /**
  * Saves a session from sign-in or first setup: { token, user, expiresAt }.
- * If another user used this device before, their cached API data and outbox are deleted first.
+ * If another user used this device before, their cached data and outbox are deleted first.
  */
 export async function setSession({ token, user, expiresAt }) {
     const session = {
@@ -144,7 +152,7 @@ export function takeSessionEndReason() {
     return reason;
 }
 
-/** Full sign-out: forget the token, the cached API responses and all IndexedDB data, including the outbox. */
+/** Full sign-out: forget the token, every runtime cache (API responses, images) and all IndexedDB data, including the outbox. */
 export async function signOut() {
     clearSession(null);
     await wipeLocalData();
