@@ -1,0 +1,19 @@
+import { request } from './client.js';
+
+/**
+ * Salary entries (API contract P-05, service salaries: /salaries). Every call sends the token. Online only.
+ * Salary: { id, employeeId, amount, currency, effectiveFrom: 'YYYY-MM-DD', note | null, createdAt, updatedAt }.
+ * `amount` is the monthly gross salary.
+ */
+
+/**
+ * F-18. POST /salaries -> 201 Salary, or 200 Salary when an entry with this `id` already exists
+ * (retry after a lost response). `id` is generated on the device.
+ * Body: { id, employeeId, amount (number > 0, <= 999999999.99, 2 decimals), currency (ISO 4217),
+ * effectiveFrom (YYYY-MM-DD), note (<= 200, optional: left out when empty) }.
+ * 409 EFFECTIVE_DATE_TAKEN: this employee already has an entry with this effectiveFrom.
+ * 404 EMPLOYEE_NOT_FOUND. 400 VALIDATION_FAILED with details by field.
+ */
+export function createSalary(employeeId, data) {
+    return request('/salaries', { method: 'POST', body: { ...data, employeeId } });
+}
