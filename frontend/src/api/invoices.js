@@ -1,4 +1,4 @@
-import { request, requestAllPages } from './client.js';
+import { ApiError, request, requestAllPages } from './client.js';
 
 /** Invoices (API contract P-08, service invoices: /invoices). Every call sends the token. */
 
@@ -73,4 +73,102 @@ export function listInvoices({ month, signal } = {}) {
  */
 export function listClientInvoices(clientId, { signal } = {}) {
     return requestAllPages(`/invoices?clientId=${encodeURIComponent(clientId)}&status=ALL&limit=100`, { signal });
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * F-36 Edit and recalculate a draft invoice. Online only (no outbox).
+ * ------------------------------------------------------------------------------------------------------------- */
+
+/** Limits of PUT /invoices/{invoiceId} (API contract F-36). */
+export const MANUAL_LINES_MAX = 50;
+export const NOTES_MAX = 2000;
+
+/**
+ * PUT /invoices/{invoiceId} with { notes: string <= 2000 | null, manualLines: [{ lineId, description, quantity,
+ * unitAmount }] } (F-36). A full replace of the manual lines (0-50, unique lineId; new lines get a device-generated
+ * lineId) and of the notes; amounts and totals are computed by the server, calculated lines are never sent.
+ *   200 Invoice, 400 VALIDATION_FAILED (details [{ field: 'manualLines[2].quantity' | 'manualLines[2]' | 'notes'
+ *   | ..., message }]), 404 INVOICE_NOT_FOUND, 409 INVOICE_NOT_DRAFT (issued or cancelled meanwhile).
+ */
+export function updateInvoice(invoiceId, { notes, manualLines }) {
+    return request(`/invoices/${encodeURIComponent(invoiceId)}`, {
+        method: 'PUT',
+        body: {
+            notes: notes && notes.trim() ? notes : null,
+            manualLines: manualLines.map(({ lineId, description, quantity, unitAmount }) => ({
+                lineId,
+                description,
+                quantity,
+                unitAmount,
+            })),
+        },
+    });
+}
+
+/**
+ * POST /invoices/{invoiceId}/recalculate, no body (F-36).
+ *   200 Invoice: calculated lines, warnings, client name, currency, tax label and rate, and totals rebuilt from the
+ *       latest placements, attendance and client settings; manual lines and notes kept. No placements left in the
+ *       month: calculatedLines is empty (no error).
+ *   404 INVOICE_NOT_FOUND, 409 INVOICE_NOT_DRAFT, 409 TOO_MANY_PLACEMENTS (draft left unchanged).
+ */
+export function recalculateInvoice(invoiceId) {
+    return request(`/invoices/${encodeURIComponent(invoiceId)}/recalculate`, { method: 'POST' });
+}
+
+/**
+ * The PUT replaces every manual line, so a change is applied to the latest copy from the server, not to the copy on
+ * screen: another user's lines or notes saved meanwhile are kept. The GET also refreshes the cached copy.
+ * A copy served from the service worker cache means the API is not reachable (offline); a copy that is no longer a
+ * draft answers like the PUT would (409 INVOICE_NOT_DRAFT) without sending it.
+ */
+async function changeLatestDraft(invoiceId, change) {
+    const { data, fromCache } = await getInvoice(invoiceId);
+    if (fromCache) throw new ApiError('You are offline.', { offline: true });
+    if (!data || data.status !== 'DRAFT') {
+        throw new ApiError('This invoice is no longer a draft', { status: 409, code: 'INVOICE_NOT_DRAFT' });
+    }
+    const manualLines = Array.isArray(data.manualLines) ? data.manualLines : [];
+    return updateInvoice(invoiceId, change({ notes: data.notes || null, manualLines }));
+}
+
+/** Adds one manual line { lineId (device-generated), description, quantity, unitAmount } after the others. */
+export function addManualLine(invoiceId, line) {
+    return changeLatestDraft(invoiceId, ({ notes, manualLines }) => ({
+        notes,
+        manualLines: [...manualLines.filter((l) => l.lineId !== line.lineId), line],
+    }));
+}
+
+/** Replaces the manual line with the same lineId (kept in place); if someone removed it meanwhile, adds it again. */
+export function updateManualLine(invoiceId, line) {
+    return changeLatestDraft(invoiceId, ({ notes, manualLines }) => ({
+        notes,
+        manualLines: manualLines.some((l) => l.lineId === line.lineId)
+            ? manualLines.map((l) => (l.lineId === line.lineId ? line : l))
+            : [...manualLines, line],
+    }));
+}
+
+/** Removes the manual line with this lineId (nothing to remove is not an error). */
+export function removeManualLine(invoiceId, lineId) {
+    return changeLatestDraft(invoiceId, ({ notes, manualLines }) => ({
+        notes,
+        manualLines: manualLines.filter((l) => l.lineId !== lineId),
+    }));
+}
+
+/** Replaces the notes (empty = no notes); the manual lines are sent back as they are. */
+export function updateInvoiceNotes(invoiceId, notes) {
+    return changeLatestDraft(invoiceId, ({ manualLines }) => ({ notes, manualLines }));
+}
+
+/**
+ * After a change to an invoice, loads the lists that show it again (the month's list and the client's list), so
+ * the copies the service worker keeps for offline reading carry the new status and totals. Lists are NetworkFirst,
+ * so an online visit loads them anyway; this only keeps the offline copies in step. Failures are ignored.
+ */
+export function refreshInvoiceLists({ billingMonth, clientId } = {}) {
+    if (billingMonth) listInvoices({ month: billingMonth }).catch(() => {});
+    if (clientId) listClientInvoices(clientId).catch(() => {});
 }
