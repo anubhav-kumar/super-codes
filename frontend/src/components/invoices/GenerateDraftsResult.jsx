@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react';
+import { RefreshCw, TriangleAlert } from 'lucide-react';
 import Alert from '../ui/Alert.jsx';
 import Button from '../ui/Button.jsx';
 import Card from '../ui/Card.jsx';
@@ -21,21 +21,41 @@ function Group({ title, count, children }) {
     );
 }
 
+const FAILED_FALLBACK = {
+    TOO_MANY_PLACEMENTS: 'This client has more than 300 placements active in this month',
+    NOT_PROCESSED: 'Not reached in this run because of the time limit; run it again',
+    INTERNAL_ERROR: 'Something went wrong for this client; run it again',
+};
+
 /**
  * Result sheet of "Generate drafts" (F-33), from the POST /invoices/generate-month response:
  *   - "Drafts created (n)": client, total, and its Unmarked-day warnings; each row opens the draft.
  *   - "Skipped: invoice already exists (n)": client and status; each row opens the existing invoice.
  *   - "Skipped: no placements (n)": client only.
+ *   - "Not generated (n)" (the backend's `failed` list: TOO_MANY_PLACEMENTS, INTERNAL_ERROR, NOT_PROCESSED when the
+ *     run hit its time limit): client and the server's message. When it is not empty, an Alert offers "Run again"
+ *     (`onRunAgain`, busy while `running`, disabled when `runAgainDisabled`, with `runAgainHint` / `runAgainError`
+ *     under it). Running again creates no duplicates: clients already done come back as skipped.
  * Every list is shown in the server's order (sorted by clientName). Amounts and warnings come from the server.
  */
-export default function GenerateDraftsResult({ result, onClose }) {
+export default function GenerateDraftsResult({
+    result,
+    onClose,
+    onRunAgain,
+    running = false,
+    runAgainDisabled = false,
+    runAgainHint = null,
+    runAgainError = null,
+}) {
     const open = Boolean(result);
     const month = (result && result.billingMonth) || '';
     const created = list(result && result.created);
     const existing = list(result && result.skippedExisting);
     const noPlacements = list(result && result.skippedNoPlacements);
+    const failed = list(result && result.failed);
     const withWarnings = created.filter((c) => unmarked(c.warnings).length > 0).length;
-    const nothing = created.length + existing.length + noPlacements.length === 0;
+    const skipped = existing.length + noPlacements.length;
+    const nothing = created.length + skipped + failed.length === 0;
 
     return (
         <Sheet
@@ -53,10 +73,33 @@ export default function GenerateDraftsResult({ result, onClose }) {
                     ) : (
                         <p className="text-sm text-ink">
                             {created.length === 1 ? '1 draft created' : `${created.length} drafts created`}
-                            {existing.length + noPlacements.length > 0 &&
-                                `, ${existing.length + noPlacements.length} ${existing.length + noPlacements.length === 1 ? 'client' : 'clients'} skipped`}
-                            .
+                            {skipped > 0 && `, ${skipped} ${skipped === 1 ? 'client' : 'clients'} skipped`}
+                            {failed.length > 0 && `, ${failed.length} not generated`}.
                         </p>
+                    )}
+                    {failed.length > 0 && (
+                        <Alert
+                            tone="danger"
+                            title={failed.length === 1 ? '1 client not generated' : `${failed.length} clients not generated`}
+                            action={
+                                onRunAgain ? (
+                                    <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        icon={RefreshCw}
+                                        loading={running}
+                                        disabled={runAgainDisabled || running}
+                                        onClick={onRunAgain}
+                                    >
+                                        Run again
+                                    </Button>
+                                ) : null
+                            }
+                        >
+                            Run it again to finish them. It creates no duplicates: clients already done are skipped.
+                            {runAgainError && <span className="mt-1 block font-medium">{runAgainError}</span>}
+                            {!runAgainError && runAgainHint && <span className="mt-1 block">{runAgainHint}</span>}
+                        </Alert>
                     )}
                     {withWarnings > 0 && (
                         <Alert tone="warning" title="Unmarked working days">
@@ -106,6 +149,17 @@ export default function GenerateDraftsResult({ result, onClose }) {
                     <Group title="Skipped: no placements" count={noPlacements.length}>
                         {noPlacements.map((c) => (
                             <ListItem key={c.clientId} title={c.clientName} subtitle={`No placements active in ${month}`} muted />
+                        ))}
+                    </Group>
+
+                    <Group title="Not generated" count={failed.length}>
+                        {failed.map((c) => (
+                            <li key={c.clientId} className="px-4 py-3">
+                                <p className="text-sm font-medium text-ink sm:text-base">{c.clientName || 'Unknown client'}</p>
+                                <p className="text-sm break-words text-danger-700">
+                                    {c.message || FAILED_FALLBACK[c.code] || 'Not generated; run it again'}
+                                </p>
+                            </li>
                         ))}
                     </Group>
                 </div>

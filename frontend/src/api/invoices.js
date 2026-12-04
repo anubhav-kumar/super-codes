@@ -41,7 +41,11 @@ export function getInvoice(invoiceId, { signal } = {}) {
  *   200 { billingMonth,
  *         created: [{ clientId, clientName, invoiceId, currency, total, warnings: [...as in Invoice...] }],
  *         skippedExisting: [{ clientId, clientName, invoiceId, status: 'DRAFT' | 'ISSUED' }],
- *         skippedNoPlacements: [{ clientId, clientName }] }     each list sorted by clientName
+ *         skippedNoPlacements: [{ clientId, clientName }],
+ *         failed: [{ clientId, clientName, code, message }] }   each list sorted by clientName
+ *   `failed` (added by the backend, not in the planned contract): nothing was written for the client. code is
+ *   TOO_MANY_PLACEMENTS (more than 300 placements in the month), INTERNAL_ERROR, or NOT_PROCESSED (the run reached its
+ *   time limit before this client). The answer is 200 even when some clients failed; running again finishes them.
  *   400 VALIDATION_FAILED
  */
 export function generateDrafts(billingMonth) {

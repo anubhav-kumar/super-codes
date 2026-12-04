@@ -51,8 +51,8 @@ const FILTER_STATUS = {
  *
  * "Generate drafts" (F-33, online only): a MonthPicker (default the current month, kept in `?month=`) and
  * "Generate drafts for 2026-12", which asks for confirmation and then calls POST /invoices/generate-month.
- * The response opens GenerateDraftsResult (created / skipped existing / skipped no placements, Unmarked-day warnings,
- * links to each invoice). The result is kept in this history entry's state, so Back from an opened invoice shows it
+ * The response opens GenerateDraftsResult (created / skipped existing / skipped no placements / not generated,
+ * Unmarked-day warnings, links to each invoice; "Run again" when some clients were not generated). The result is kept in this history entry's state, so Back from an opened invoice shows it
  * again; closing the sheet clears it. After a timeout or 500 the user can simply confirm again: the server creates no
  * duplicates for a month.
  */
@@ -114,6 +114,16 @@ export default function InvoicesPage() {
         if (!res.ok) return;
         setConfirming(false);
         keepState({ generateDraftsResult: { billingMonth: month, ...(res.data || {}) } });
+    }
+
+    // F-33 follow-up: "Run again" in the result sheet when some clients were not generated (`failed`). Runs the same
+    // month as the shown result and replaces it with the new response; clients already done come back as skipped.
+    async function handleRunAgain() {
+        const billingMonth = result && result.billingMonth;
+        if (!billingMonth) return;
+        const res = await generate.run(billingMonth);
+        if (!res.ok) return;
+        keepState({ generateDraftsResult: { billingMonth, ...(res.data || {}) } });
     }
 
     function handleResultClose() {
@@ -237,7 +247,15 @@ export default function InvoicesPage() {
                 {!online && <p className="text-sm text-ink-muted">{OFFLINE_HINT}</p>}
             </ConfirmDialog>
 
-            <GenerateDraftsResult result={result} onClose={handleResultClose} />
+            <GenerateDraftsResult
+                result={result}
+                onClose={handleResultClose}
+                onRunAgain={handleRunAgain}
+                running={generate.running}
+                runAgainDisabled={!online}
+                runAgainHint={!online ? OFFLINE_HINT : null}
+                runAgainError={confirming ? null : confirmError}
+            />
         </>
     );
 }
