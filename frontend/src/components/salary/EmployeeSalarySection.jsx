@@ -1,5 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { listSalaries } from '../../api/salaries.js';
 import useOnlineStatus from '../../hooks/useOnlineStatus.js';
 import useResource from '../../hooks/useResource.js';
@@ -14,12 +15,16 @@ import Money from '../ui/Money.jsx';
 import Skeleton from '../ui/Skeleton.jsx';
 import StatusBadge from '../ui/StatusBadge.jsx';
 import { salaryTimeline } from './salaryTimeline.js';
-import { confirmSavedSalaries, unconfirmedSalariesFor } from './savedSalaries.js';
+import { confirmSavedSalaries, mergeSavedSalaries } from './savedSalaries.js';
 
 /** Path of the Add salary screen (F-18). */
 export const salaryNewPath = (employeeId) => `/employees/${encodeURIComponent(employeeId)}/salaries/new`;
 
-// A saved entry the list has not returned yet (eventually consistent index): reload up to this many times.
+/** Path of the Edit salary screen (F-20). */
+export const salaryEditPath = (employeeId, salaryId) =>
+    `/employees/${encodeURIComponent(employeeId)}/salaries/${encodeURIComponent(salaryId)}/edit`;
+
+// A change made on this device that the list does not show yet (eventually consistent index): reload up to this many times.
 const CONFIRM_RETRIES = 3;
 const CONFIRM_DELAY_MS = 1500;
 
@@ -46,8 +51,20 @@ export function AddSalaryButton({ employeeId, defaultCurrency }) {
     );
 }
 
-/** One salary entry row: "SGD 6,500.00 / month", "From 2026-04-01", the note (in full, wrapped). */
-export function SalaryRow({ salary, trailing, to }) {
+/**
+ * One salary entry row: "SGD 6,500.00 / month", "From 2026-04-01", the note (in full, wrapped).
+ * With `to` the row is a link; `state` is passed as the router location state on a plain click.
+ */
+export function SalaryRow({ salary, trailing, to, state }) {
+    const navigate = useNavigate();
+    const onClick =
+        to && state
+            ? (event) => {
+                  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  navigate(to, { state });
+              }
+            : undefined;
     return (
         <ListItem
             title={
@@ -59,6 +76,7 @@ export function SalaryRow({ salary, trailing, to }) {
             meta={salary.note ? <span className="whitespace-normal break-words">{salary.note}</span> : undefined}
             trailing={trailing}
             to={to}
+            onClick={onClick}
         />
     );
 }
@@ -91,7 +109,7 @@ function CurrentSalary({ current, entries }) {
     );
 }
 
-function SalaryHistory({ entries, current, upcoming }) {
+function SalaryHistory({ employeeId, entries, current, upcoming }) {
     return (
         <>
             <h3 className="border-t border-line px-4 pt-3 pb-1 text-sm font-semibold text-ink-muted">History</h3>
@@ -100,7 +118,15 @@ function SalaryHistory({ entries, current, upcoming }) {
                     let trailing;
                     if (current && salary.id === current.id) trailing = <StatusBadge label="Current" tone="success" />;
                     else if (upcoming.has(salary.id)) trailing = <StatusBadge label="Upcoming" tone="primary" />;
-                    return <SalaryRow key={salary.id} salary={salary} trailing={trailing} />;
+                    return (
+                        <SalaryRow
+                            key={salary.id}
+                            salary={salary}
+                            trailing={trailing}
+                            to={salaryEditPath(employeeId, salary.id)}
+                            state={{ fromDetails: true }}
+                        />
+                    );
                 })}
             </ul>
         </>
@@ -113,9 +139,11 @@ function SalaryHistory({ entries, current, upcoming }) {
  * before the device's today) and the full history, newest effective date first, with "Current" and "Upcoming"
  * badges. Its four states are shown inside the card. Read offline: an employee opened before is served from the
  * service worker cache with StaleDataNotice. "Add salary" (F-18) is online only and preselects the currency of
- * the newest entry. Coming back from the add screen remounts the section, so the list loads again; an entry
- * saved a moment ago that the list does not return yet is shown from memory and the list is reloaded.
- * F-20 links the rows to the edit screen.
+ * the newest entry. Each history row opens Edit salary (F-20; Save and Delete are online only there).
+ * Coming back from the add or edit screen remounts the section, so the list loads again. The list can lag about a
+ * second behind a write, so this device's changes (savedSalaries.js) are applied on top of it: a just-added or
+ * just-edited entry shows with its saved values, a just-deleted one is hidden, and the list is reloaded until a
+ * fresh copy agrees.
  */
 export default function EmployeeSalarySection({ employee }) {
     const employeeId = employee.id;
@@ -127,11 +155,11 @@ export default function EmployeeSalarySection({ employee }) {
     const serverItems = status === 'loaded' && data && Array.isArray(data.items) ? data.items : null;
     const fresh = Boolean(serverItems) && !fromCache;
 
-    // Forget saved entries a fresh list returned; reload a few times while some are still missing.
+    // Forget the changes a fresh list agrees with; reload a few times while some are not listed yet.
     useEffect(() => {
         if (!fresh || refreshing) return undefined;
-        confirmSavedSalaries(employeeId, serverItems.map((s) => s.id));
-        if (unconfirmedSalariesFor(employeeId).length === 0 || retriesRef.current >= CONFIRM_RETRIES) return undefined;
+        const pending = confirmSavedSalaries(employeeId, serverItems);
+        if (!pending || retriesRef.current >= CONFIRM_RETRIES) return undefined;
         retriesRef.current += 1;
         const timer = setTimeout(reload, CONFIRM_DELAY_MS);
         return () => clearTimeout(timer);
@@ -139,11 +167,7 @@ export default function EmployeeSalarySection({ employee }) {
     }, [fresh, refreshing, data, employeeId, reload]);
 
     let timeline = null;
-    if (serverItems) {
-        const ids = new Set(serverItems.map((s) => s.id));
-        const missing = unconfirmedSalariesFor(employeeId).filter((s) => !ids.has(s.id));
-        timeline = salaryTimeline([...serverItems, ...missing], todayIso());
-    }
+    if (serverItems) timeline = salaryTimeline(mergeSavedSalaries(employeeId, serverItems), todayIso());
     const latest = timeline && timeline.entries[0];
 
     let body;
@@ -186,7 +210,7 @@ export default function EmployeeSalarySection({ employee }) {
         body = (
             <>
                 <CurrentSalary current={timeline.current} entries={timeline.entries} />
-                <SalaryHistory entries={timeline.entries} current={timeline.current} upcoming={timeline.upcoming} />
+                <SalaryHistory employeeId={employeeId} entries={timeline.entries} current={timeline.current} upcoming={timeline.upcoming} />
             </>
         );
     }
@@ -199,7 +223,7 @@ export default function EmployeeSalarySection({ employee }) {
         >
             {timeline && fromCache && <StaleDataNotice fetchedAt={fetchedAt} className="mx-4 mt-4" />}
             {body}
-            {!online && <p className="px-4 pb-3 text-xs text-ink-muted">Connect to the internet to add a salary.</p>}
+            {!online && <p className="px-4 pb-3 text-xs text-ink-muted">Connect to the internet to add, edit or delete a salary.</p>}
         </Card>
     );
 }

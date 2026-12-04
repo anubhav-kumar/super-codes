@@ -28,3 +28,19 @@ export function createSalary(employeeId, data) {
 export function listSalaries(employeeId, { signal } = {}) {
     return requestAllPages(`/salaries?employeeId=${encodeURIComponent(employeeId)}`, { signal });
 }
+
+/**
+ * F-20. PUT /salaries/{salaryId} -> 200 Salary. A full replace of the editable fields:
+ * { amount, currency, effectiveFrom, note (optional) } with the same rules as POST. An omitted note clears it.
+ * The employee cannot change, so the path has no employeeId.
+ * 409 EFFECTIVE_DATE_TAKEN: another entry of the employee already has this effectiveFrom.
+ * 404 SALARY_NOT_FOUND. 400 VALIDATION_FAILED with details by field.
+ */
+export function updateSalary(salaryId, data) {
+    return request(`/salaries/${encodeURIComponent(salaryId)}`, { method: 'PUT', body: data });
+}
+
+/** F-20. DELETE /salaries/{salaryId} -> 204, also when the entry is already gone. */
+export function deleteSalary(salaryId) {
+    return request(`/salaries/${encodeURIComponent(salaryId)}`, { method: 'DELETE' });
+}
