@@ -52,6 +52,38 @@ function newSalaryItem(input, now) {
     };
 }
 
+/**
+ * UpdateItem params that replace the editable attributes of salary `id` (F-20). Unset optional
+ * attributes are REMOVEd. The condition requires a salary item whose effectiveFrom is still the one
+ * read before the edit, so a concurrent edit or delete makes the write fail instead of being overwritten.
+ */
+function salaryUpdate(id, input, expectedEffectiveFrom, now) {
+    const attributes = { ...editableAttributes(input), updatedAt: now };
+    const names = { '#entityType': 'entityType' };
+    const values = { ':salary': SALARY, ':expectedEffectiveFrom': expectedEffectiveFrom };
+    const set = [];
+    const remove = [];
+
+    for (const [key, value] of Object.entries(attributes)) {
+        names[`#${key}`] = key;
+        if (value === undefined) {
+            remove.push(`#${key}`);
+        } else {
+            values[`:${key}`] = value;
+            set.push(`#${key} = :${key}`);
+        }
+    }
+
+    return {
+        TableName: salariesTable(),
+        Key: { id },
+        UpdateExpression: `SET ${set.join(', ')}${remove.length > 0 ? ` REMOVE ${remove.join(', ')}` : ''}`,
+        ConditionExpression: '#entityType = :salary AND #effectiveFrom = :expectedEffectiveFrom',
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+    };
+}
+
 function effectiveGuardItem(employeeId, effectiveFrom, salaryId) {
     return { id: effectiveGuardId(employeeId, effectiveFrom), entityType: GUARD, salaryId };
 }
@@ -79,6 +111,7 @@ module.exports = {
     effectiveGuardId,
     editableAttributes,
     newSalaryItem,
+    salaryUpdate,
     effectiveGuardItem,
     toSalary,
 };

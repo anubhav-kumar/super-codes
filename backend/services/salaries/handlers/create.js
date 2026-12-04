@@ -1,17 +1,14 @@
 'use strict';
 
-const { handler, http, errors, ids } = require('common');
+const { handler, http, ids } = require('common');
 const { validate } = require('common/validate');
 const { transactWrite } = require('common/database');
 const { salariesTable, effectiveGuardId, newSalaryItem, effectiveGuardItem, toSalary } = require('../models/salary');
-const { getItem, getSalary, requireEmployee } = require('../utils/store');
+const { getItem, getSalary, requireEmployee, effectiveDateTaken } = require('../utils/store');
 const { newSalary } = require('../validators/salary');
 
 // Salaries are personal data: never cached by browsers or proxies.
 const NO_STORE = { 'Cache-Control': 'no-store' };
-
-const dateTaken = () =>
-    errors.conflict('EFFECTIVE_DATE_TAKEN', 'This employee already has a salary entry with this effective-from date');
 
 /**
  * POST /salaries
@@ -51,7 +48,7 @@ module.exports.handler = handler.wrap(async ({ body }) => {
             err.reasons[0] === 'ConditionalCheckFailed' ||
             (await getItem(effectiveGuardId(salary.employeeId, salary.effectiveFrom)))
         ) {
-            throw dateTaken();
+            throw effectiveDateTaken();
         }
         throw err;
     }

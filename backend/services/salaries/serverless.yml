@@ -1,6 +1,6 @@
 # Salaries service: record, view, edit and delete employee salary entries (routes under /salaries).
 # Owns the table salaries; reads the employees table (owned by the employees service) to check the employee.
-# Functions for F-18 and F-19 below; the table, GSI and IAM declared with F-18 also cover F-19 (list) and F-20 (edit, delete).
+# Functions for F-18, F-19 and F-20 below; the table, GSI and IAM declared with F-18 also cover F-19 (list) and F-20 (edit, delete).
 # Salaries are personal data: authenticated routes only, never logged.
 service: contractor-invoicing-salaries
 
@@ -102,6 +102,27 @@ functions:
       - http:
           path: salaries
           method: get
+          cors: ${self:custom.cors}
+
+  # F-20 Edit or delete a salary entry
+  update:
+    handler: handlers/update.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: salaries/{salaryId}
+          method: put
+          cors: ${self:custom.cors}
+
+  delete:
+    handler: handlers/delete.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: salaries/{salaryId}
+          method: delete
           cors: ${self:custom.cors}
 
 resources:
