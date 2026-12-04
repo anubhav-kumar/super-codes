@@ -20,4 +20,5 @@ export const NAV_ITEMS = [
     // P-07
     { to: '/attendance', label: 'Attendance', icon: CalendarCheck, order: 20, mobile: 'bar' },
     // P-08
+    { to: '/invoices', label: 'Invoices', icon: Receipt, order: 30, mobile: 'bar' },
 ];

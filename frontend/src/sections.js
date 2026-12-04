@@ -14,4 +14,5 @@ export const CLIENT_DETAIL_SECTIONS = [
     // P-06
     { id: 'contracts', order: 10, Component: lazy(() => import('./components/contracts/ClientContractsSection.jsx')) },
     // P-08
+    { id: 'invoices', order: 20, Component: lazy(() => import('./components/invoices/ClientInvoicesSection.jsx')) },
 ];
