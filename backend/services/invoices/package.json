@@ -1,0 +1,7 @@
+{
+  "name": "contractor-invoicing-invoices",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Invoices service: monthly client invoices calculated from attendance (table invoices)",
+  "license": "UNLICENSED"
+}
