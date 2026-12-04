@@ -1,0 +1,7 @@
+{
+  "name": "contractor-invoicing-auth",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Auth service: first setup, sign-in/out, team members, passwords (tables users, sessions)",
+  "license": "UNLICENSED"
+}

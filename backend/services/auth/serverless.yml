@@ -1,0 +1,132 @@
+# Auth service: first setup, sign-in/out, team members and passwords (routes under /auth).
+# Owns the tables users and sessions, which every other service reads through common/auth.
+# Later P-01 features add their functions below; the tables and IAM already cover them.
+service: contractor-invoicing-auth
+
+frameworkVersion: '3'
+
+custom:
+  prefix: contractor-invoicing-${sls:stage}
+  tableArn: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/contractor-invoicing-${sls:stage}
+  # Shared CORS setting for every route (copied from services/health/serverless.yml).
+  cors:
+    origin: '*'
+    headers:
+      - Content-Type
+      - Authorization
+      - Idempotency-Key
+      - X-Amz-Date
+      - X-Api-Key
+      - X-Amz-Security-Token
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'prod'}
+  region: ${opt:region, 'ap-south-1'}
+  deploymentMethod: direct
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  apiGateway:
+    restApiId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiId}
+    restApiRootResourceId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiRootResourceId}
+  environment:
+    STAGE: ${sls:stage}
+    USERS_TABLE: ${self:custom.prefix}-users
+    SESSIONS_TABLE: ${self:custom.prefix}-sessions
+  iam:
+    role:
+      statements:
+        # Own tables (backend plan section 5, P-01): users also needs Scan for the team list (F-04).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:ConditionCheckItem
+            - dynamodb:Scan
+          Resource:
+            - ${self:custom.tableArn}-users
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:ConditionCheckItem
+          Resource:
+            - ${self:custom.tableArn}-sessions
+
+package:
+  patterns:
+    - '!node_modules/**'
+    - '!tests/**'
+    - '!package-lock.json'
+
+layers:
+  common:
+    path: ../../libs/common
+    name: ${self:service}-${sls:stage}-common
+    description: contractor-invoicing common layer (common modules + vendored AWS SDK v3)
+    compatibleRuntimes:
+      - nodejs20.x
+
+functions:
+  # F-01 First account setup
+  setupStatus:
+    handler: handlers/setupStatus.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/setup-status
+          method: get
+          cors: ${self:custom.cors}
+
+  setup:
+    handler: handlers/setup.handler
+    memorySize: 512 # hashes a password (scrypt)
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/setup
+          method: post
+          cors: ${self:custom.cors}
+
+resources:
+  Resources:
+    UsersTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-users
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+
+    SessionsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-sessions
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: tokenHash
+            AttributeType: S
+        KeySchema:
+          - AttributeName: tokenHash
+            KeyType: HASH
+        TimeToLiveSpecification:
+          AttributeName: ttl
+          Enabled: true
