@@ -106,6 +106,17 @@ functions:
           method: get
           cors: ${self:custom.cors}
 
+  # F-16 Edit a client (full replace; recomputes nameSort)
+  updateClient:
+    handler: handlers/updateClient.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: clients/{clientId}
+          method: put
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     ClientsTable:
