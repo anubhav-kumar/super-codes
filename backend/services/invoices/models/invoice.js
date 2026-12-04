@@ -197,6 +197,50 @@ function toInvoice(item, { agency = null, client = null } = {}) {
     };
 }
 
+/** Attributes an InvoiceSummary is built from (ProjectionExpression of the list queries, F-34). */
+const SUMMARY_FIELDS = [
+    'id',
+    'entityType',
+    'clientId',
+    'clientName',
+    'billingMonth',
+    'status',
+    'invoiceNumber',
+    'issueDate',
+    'dueDate',
+    'currency',
+    'subtotal',
+    'taxAmount',
+    'total',
+    'warnings',
+    'createdAt',
+    'updatedAt',
+];
+
+/**
+ * Public InvoiceSummary (lists, F-34). clientName and currency are the invoice's own, as in toInvoice: the
+ * values its totals were calculated with (a DRAFT's are refreshed by recalculate, F-36), so list and details agree.
+ */
+function toInvoiceSummary(item) {
+    return {
+        id: item.id,
+        clientId: item.clientId,
+        clientName: orNull(item.clientName),
+        billingMonth: item.billingMonth,
+        status: item.status,
+        invoiceNumber: orNull(item.invoiceNumber),
+        issueDate: orNull(item.issueDate),
+        dueDate: orNull(item.dueDate),
+        currency: item.currency,
+        subtotal: item.subtotal,
+        taxAmount: item.taxAmount,
+        total: item.total,
+        warningCount: (item.warnings || []).length,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+    };
+}
+
 module.exports = {
     INVOICE,
     GUARD,
@@ -213,4 +257,6 @@ module.exports = {
     agencyDetails,
     clientDetails,
     toInvoice,
+    SUMMARY_FIELDS,
+    toInvoiceSummary,
 };

@@ -153,6 +153,17 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-34 List invoices (a month, unpaged; or a client, paged newest month first). Query byMonth / byClient only.
+  list:
+    handler: handlers/list.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices
+          method: get
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     # Created now with every GSI P-08 and P-09 need (CloudFormation adds at most one GSI per table update).
