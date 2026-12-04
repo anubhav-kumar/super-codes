@@ -1,6 +1,6 @@
 # Employees service: add, list, view, edit, deactivate employees (routes under /employees).
 # Owns the table employees, which salaries, contracts, attendance and invoices read by name.
-# Later P-03 features (F-09 to F-12) add their functions below; the table, GSI and IAM already cover them.
+# Functions for F-08 to F-12 below; the table, GSI and IAM declared with F-08 cover all of them.
 # Employee bank details and contact data are personal data: authenticated routes only, never logged.
 service: contractor-invoicing-employees
 
@@ -117,6 +117,27 @@ functions:
       - http:
           path: employees/{employeeId}
           method: put
+          cors: ${self:custom.cors}
+
+  # F-12 Deactivate or reactivate an employee (status only; employees are never deleted)
+  deactivate:
+    handler: handlers/deactivate.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees/{employeeId}/deactivate
+          method: post
+          cors: ${self:custom.cors}
+
+  reactivate:
+    handler: handlers/reactivate.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees/{employeeId}/reactivate
+          method: post
           cors: ${self:custom.cors}
 
 resources:
