@@ -78,6 +78,44 @@ function newEmployeeItem(input, now) {
     };
 }
 
+/**
+ * UpdateItem parameters for a full edit (F-11) from validated employeeFields input.
+ * SETs every editable attribute that is set, REMOVEs every one that is not (absent, never NULL),
+ * recomputes nameSort and sets updatedAt. status, createdAt and listPk are not touched.
+ * Written only while the item is still an employee with code `expectedCode` (the stored value read
+ * before the edit), so a concurrent code change is detected instead of leaving the CODE# guards wrong.
+ */
+function employeeUpdate(id, input, expectedCode, now) {
+    const attributes = {
+        ...editableAttributes(input),
+        nameSort: nameSortOf(input.fullName, id),
+        updatedAt: now,
+    };
+    const names = { '#entityType': 'entityType', '#employeeCode': 'employeeCode' };
+    const values = { ':employee': EMPLOYEE, ':expectedCode': expectedCode };
+    const set = [];
+    const remove = [];
+
+    for (const [key, value] of Object.entries(attributes)) {
+        names[`#${key}`] = key;
+        if (value === undefined) {
+            remove.push(`#${key}`);
+        } else {
+            values[`:${key}`] = value;
+            set.push(`#${key} = :${key}`);
+        }
+    }
+
+    return {
+        TableName: employeesTable(),
+        Key: { id },
+        UpdateExpression: `SET ${set.join(', ')}${remove.length > 0 ? ` REMOVE ${remove.join(', ')}` : ''}`,
+        ConditionExpression: '#entityType = :employee AND #employeeCode = :expectedCode',
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+    };
+}
+
 function codeGuardItem(employeeCode, employeeId) {
     return { id: codeGuardId(employeeCode), entityType: GUARD, employeeId };
 }
@@ -119,6 +157,7 @@ module.exports = {
     nameSortOf,
     editableAttributes,
     newEmployeeItem,
+    employeeUpdate,
     codeGuardItem,
     toEmployee,
 };

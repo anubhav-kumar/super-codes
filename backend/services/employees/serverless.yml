@@ -108,6 +108,17 @@ functions:
           method: get
           cors: ${self:custom.cors}
 
+  # F-11 Edit an employee (full replace; a code change moves the CODE# guard in the same transaction)
+  update:
+    handler: handlers/update.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees/{employeeId}
+          method: put
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     EmployeesTable:
