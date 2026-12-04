@@ -98,6 +98,38 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-02 Sign in and sign out
+  signIn:
+    handler: handlers/signIn.handler
+    memorySize: 512 # verifies a password (scrypt)
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/sign-in
+          method: post
+          cors: ${self:custom.cors}
+
+  signOut:
+    handler: handlers/signOut.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/sign-out
+          method: post
+          cors: ${self:custom.cors}
+
+  me:
+    handler: handlers/me.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/me
+          method: get
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     UsersTable:
