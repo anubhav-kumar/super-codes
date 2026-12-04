@@ -1,9 +1,11 @@
-import { CalendarX2, RotateCw } from 'lucide-react';
+import { CalendarCheck, CalendarX2, EllipsisVertical, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import BulkPresentSheet from '../components/attendance/BulkPresentSheet.jsx';
 import CellSheet from '../components/attendance/CellSheet.jsx';
 import DayView from '../components/attendance/DayView.jsx';
 import MonthGrid from '../components/attendance/MonthGrid.jsx';
+import SheetMenu from '../components/attendance/SheetMenu.jsx';
 import SyncLine from '../components/attendance/SyncLine.jsx';
 import ClientSelect from '../components/clients/ClientSelect.jsx';
 import MonthPicker from '../components/form/MonthPicker.jsx';
@@ -14,6 +16,7 @@ import ResourceView from '../components/state/ResourceView.jsx';
 import Alert from '../components/ui/Alert.jsx';
 import Button from '../components/ui/Button.jsx';
 import EmptyState from '../components/ui/EmptyState.jsx';
+import IconButton from '../components/ui/IconButton.jsx';
 import useAttendanceSheet from '../hooks/useAttendanceSheet.js';
 import useOnlineStatus from '../hooks/useOnlineStatus.js';
 import useToast from '../hooks/useToast.js';
@@ -32,6 +35,20 @@ const VIEWS = [
     { value: 'day', label: 'Day' },
     { value: 'month', label: 'Month' },
 ];
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** The toast after a "Mark remaining as Present" request synced (F-29). ALREADY_MARKED skips are normal. */
+function fillSyncedMessage({ written, skipped }) {
+    if (written === null) return { message: 'Remaining days marked Present.', tone: 'success' };
+    const parts = [];
+    if (skipped.ALREADY_MARKED) parts.push(`${skipped.ALREADY_MARKED} already marked`);
+    if (skipped.OUTSIDE_PLACEMENT) parts.push(`${skipped.OUTSIDE_PLACEMENT} outside the placement dates`);
+    if (skipped.PLACEMENT_NOT_FOUND) parts.push(`${skipped.PLACEMENT_NOT_FOUND} for a removed placement`);
+    const head = `${plural(written, 'day', 'days')} marked Present.`;
+    const unusual = skipped.OUTSIDE_PLACEMENT || skipped.PLACEMENT_NOT_FOUND;
+    return { message: parts.length ? `${head} Left as they were: ${parts.join(', ')}.` : head, tone: unusual ? 'info' : 'success' };
+}
 
 const isLargeScreen = () =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 1024px)').matches;
@@ -59,7 +76,9 @@ function SheetSkeleton() {
  * Read + write offline: every change goes through the outbox (useAttendanceSheet) and shows as pending until it
  * syncs; the last loaded sheet is read from the service worker cache offline.
  * Phones open in Day view (one row per placement, seven status chips); lg opens in Month view (sticky-name grid).
- * Room is left for F-29 (bulk Present), F-30 (holiday for all) and F-31 (Summary view, Unmarked warning).
+ * F-29: the sheet menu (⋯) and the grid row menu open "Mark remaining as Present" (BulkPresentSheet), which goes
+ * through the outbox like single-day marking. F-30 adds its action to `menuActions` in this page.
+ * Room is left for F-30 (holiday for all) and F-31 (Summary view, Unmarked warning).
  */
 export default function AttendanceSheetPage() {
     const { clientId, month: monthParam } = useParams();
@@ -70,9 +89,18 @@ export default function AttendanceSheetPage() {
     const validMonth = isMonth(monthParam);
     const month = validMonth ? monthParam : currentMonth();
 
-    const { resource, sheet, cells, pendingCount, failed, mark, retry, discard } = useAttendanceSheet(clientId, month, {
-        enabled: validMonth,
-    });
+    const onFillSynced = useCallback(
+        (report) => {
+            const { message, tone } = fillSyncedMessage(report);
+            toast.show(message, { tone, duration: 5000 });
+        },
+        [toast]
+    );
+    const { resource, sheet, cells, pendingCount, failed, mark, fillPresent, retry, discard } = useAttendanceSheet(
+        clientId,
+        month,
+        { enabled: validMonth, onFillSynced }
+    );
 
     const [large] = useState(isLargeScreen);
     const view = VIEWS.some((v) => v.value === params.get('view')) ? params.get('view') : large ? 'month' : 'day';
@@ -81,6 +109,8 @@ export default function AttendanceSheetPage() {
     const date = days.includes(params.get('date')) ? params.get('date') : days.includes(today) ? today : days[0];
 
     const [target, setTarget] = useState(null);
+    const [menu, setMenu] = useState(null); // null, or { placement } (row menu) / { placement: null } (sheet menu)
+    const [bulkScope, setBulkScope] = useState(null); // null (closed), 'all' or a placementId
     const [showRotate] = useState(() => !large && !rotateHintSeen());
     const [rotateDismissed, setRotateDismissed] = useState(false);
     const rotateVisible = showRotate && !rotateDismissed && view === 'month';
@@ -91,8 +121,12 @@ export default function AttendanceSheetPage() {
     useEffect(() => {
         if (rotateVisible) markRotateHintSeen();
     }, [rotateVisible]);
-    // A cell sheet belongs to one month and client.
-    useEffect(() => setTarget(null), [clientId, month]);
+    // A cell sheet, menu or bulk sheet belongs to one month and client.
+    useEffect(() => {
+        setTarget(null);
+        setMenu(null);
+        setBulkScope(null);
+    }, [clientId, month]);
 
     const setParam = (key, value) =>
         setParams(
@@ -134,6 +168,20 @@ export default function AttendanceSheetPage() {
     const onOpen = useCallback((placement, day) => {
         if (isInPlacement(placement, day)) setTarget({ placement, date: day });
     }, []);
+    const onRowMenu = useCallback((placement) => setMenu({ placement }), []);
+
+    const applyFill = useCallback(
+        async (fillCells) => {
+            try {
+                const n = await fillPresent(fillCells);
+                setBulkScope(null);
+                if (!online) toast.show(`${plural(n, 'day', 'days')} marked Present on this device. They sync when you are back online.`, { tone: 'info' });
+            } catch {
+                toast.show('Could not keep the change on this device. Try again.', { tone: 'danger' });
+            }
+        },
+        [fillPresent, online, toast]
+    );
 
     if (!validMonth) {
         return <Navigate to={`/attendance/${encodeURIComponent(clientId)}/${currentMonth()}`} replace />;
@@ -141,10 +189,47 @@ export default function AttendanceSheetPage() {
 
     const targetCell = target ? cells.get(cellKey(target.placement.placementId, target.date)) : undefined;
     const title = (sheet && sheet.clientName) || 'Attendance';
+    const canAct = resource.status === 'loaded' && placements.length > 0;
+    const menuPlacement = menu && menu.placement;
+
+    // The sheet menu (⋯) and the grid row menu. F-30 adds "Mark holiday for all" to the sheet menu here.
+    const menuActions = menuPlacement
+        ? [
+              {
+                  key: 'fill-present',
+                  icon: CalendarCheck,
+                  label: `Mark remaining as Present for ${menuPlacement.employeeName || 'Unknown employee'}`,
+                  description: 'Fill their Unmarked working days up to a day you choose.',
+                  onSelect: () => setBulkScope(menuPlacement.placementId),
+              },
+          ]
+        : [
+              {
+                  key: 'fill-present',
+                  icon: CalendarCheck,
+                  label: 'Mark remaining as Present',
+                  description: 'Fill Unmarked working days up to a day you choose, for everyone or one employee.',
+                  onSelect: () => setBulkScope('all'),
+              },
+          ];
 
     return (
         <>
-            <PageHeader title={title} subtitle={`Attendance · ${month}`} backTo="/attendance" />
+            <PageHeader
+                title={title}
+                subtitle={`Attendance · ${month}`}
+                backTo="/attendance"
+                actions={
+                    canAct && (
+                        <IconButton
+                            icon={EllipsisVertical}
+                            label="Sheet actions"
+                            aria-haspopup="dialog"
+                            onClick={() => setMenu({ placement: null })}
+                        />
+                    )
+                }
+            />
             <PageContent>
                 <div className="space-y-3">
                     <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
@@ -231,13 +316,38 @@ export default function AttendanceSheetPage() {
                                         The grid scrolls sideways. Tap a day to set its status.
                                     </Alert>
                                 )}
-                                <MonthGrid placements={placements} days={days} cells={cells} today={today} onOpen={onOpen} />
+                                <MonthGrid
+                                    placements={placements}
+                                    days={days}
+                                    cells={cells}
+                                    today={today}
+                                    onOpen={onOpen}
+                                    onRowMenu={onRowMenu}
+                                />
                             </div>
                         );
                     }}
                 </ResourceView>
             </PageContent>
 
+            <SheetMenu
+                open={Boolean(menu) && canAct}
+                title={menuPlacement ? menuPlacement.employeeName || 'Unknown employee' : 'Sheet actions'}
+                actions={menuActions}
+                onClose={() => setMenu(null)}
+            />
+            <BulkPresentSheet
+                open={Boolean(bulkScope) && canAct}
+                initialScope={bulkScope}
+                month={month}
+                placements={placements}
+                days={days}
+                cells={cells}
+                today={today}
+                online={online}
+                onApply={applyFill}
+                onClose={() => setBulkScope(null)}
+            />
             <CellSheet
                 target={target}
                 cell={targetCell}

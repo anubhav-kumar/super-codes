@@ -33,7 +33,7 @@ const entryPath = (placementId, date) =>
  *   status null -> DELETE /attendance/entries/{placementId}/{date}                 204 (the day becomes Unmarked)
  * Both are idempotent per placement and date, so an outbox replay never makes duplicates.
  * Errors that fail the item: 400 VALIDATION_FAILED, 404 PLACEMENT_NOT_FOUND, 409 DATE_OUTSIDE_PLACEMENT.
- * Bulk actions (F-29, F-30) use POST /attendance/entries/batch and add their own builder here.
+ * Bulk actions use POST /attendance/entries/batch: F-29 with attendanceFillWrites() below.
  */
 export function attendanceWrite({ clientId, month, cells }) {
     if (!Array.isArray(cells) || cells.length !== 1) {
@@ -48,4 +48,48 @@ export function attendanceWrite({ clientId, month, cells }) {
     if (!metaCell.status) return { method: 'DELETE', path, body: undefined, meta };
     const body = note ? { status: metaCell.status, note } : { status: metaCell.status };
     return { method: 'PUT', path, body, meta };
+}
+
+/** The most entries POST /attendance/entries/batch takes in one request. */
+export const BATCH_MAX = 1000;
+
+/**
+ * Builds the outbox requests for "Mark remaining as Present" (F-29). It sends nothing itself.
+ *
+ *   attendanceFillWrites({ clientId, month, cells: [{ placementId, date }] })
+ *     -> [{ method: 'POST', path, body, meta: { kind: 'attendance', op: 'fill', label, clientId, month, cells } }]
+ *
+ * POST /attendance/entries/batch  { mode: 'FILL_UNMARKED', entries: [{ placementId, date, status: 'PRESENT' }] }
+ *   200 { written: [AttendanceEntry], skipped: [{ placementId, date, reason }] }
+ *       reason: ALREADY_MARKED | OUTSIDE_PLACEMENT | PLACEMENT_NOT_FOUND. Every 200 is a success: a day that has any
+ *       entry when the request arrives is left as it is (ALREADY_MARKED), so a replay writes nothing twice.
+ *   400 VALIDATION_FAILED (nothing is written).
+ * The device decides the days (Unmarked working days inside the placement dates, up to the chosen date); the
+ * server has no date parameter and does not re-check weekly off days. 1 to BATCH_MAX entries per request, so a
+ * larger fill becomes several requests (in order).
+ */
+export function attendanceFillWrites({ clientId, month, cells }) {
+    if (!Array.isArray(cells) || cells.length === 0) return [];
+    const writes = [];
+    for (let i = 0; i < cells.length; i += BATCH_MAX) {
+        const part = cells.slice(i, i + BATCH_MAX).map((c) => ({ placementId: c.placementId, date: c.date }));
+        const n = part.length;
+        writes.push({
+            method: 'POST',
+            path: '/attendance/entries/batch',
+            body: {
+                mode: 'FILL_UNMARKED',
+                entries: part.map((c) => ({ placementId: c.placementId, date: c.date, status: 'PRESENT' })),
+            },
+            meta: {
+                kind: 'attendance',
+                op: 'fill',
+                label: `Attendance ${month} · Mark remaining as Present · ${n} ${n === 1 ? 'day' : 'days'}`,
+                clientId,
+                month,
+                cells: part.map((c) => ({ placementId: c.placementId, date: c.date, status: 'PRESENT', note: null })),
+            },
+        });
+    }
+    return writes;
 }

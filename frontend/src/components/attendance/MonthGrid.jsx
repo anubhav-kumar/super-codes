@@ -18,15 +18,32 @@ const NAME_COL = 'sticky left-0 z-10 w-28 min-w-28 max-w-28 border-r border-line
 
 /** One placement's row. Re-renders only when its `sig` (every cell's status, note and sync state) changes. */
 const GridRow = memo(
-    function GridRow({ placement, days, cells, today, onOpen }) {
+    function GridRow({ placement, days, cells, today, onOpen, onRowMenu }) {
         const name = placement.employeeName || 'Unknown employee';
+        const nameText = (
+            <>
+                <span className="block truncate text-sm font-medium text-ink">{name}</span>
+                <span className="block truncate text-xs text-ink-muted">
+                    {[placement.employeeCode, placement.role].filter(Boolean).join(' · ')}
+                </span>
+            </>
+        );
         return (
             <tr>
-                <th scope="row" className={`${NAME_COL} px-2 py-1 text-left align-middle font-normal`}>
-                    <span className="block truncate text-sm font-medium text-ink">{name}</span>
-                    <span className="block truncate text-xs text-ink-muted">
-                        {[placement.employeeCode, placement.role].filter(Boolean).join(' · ')}
-                    </span>
+                <th scope="row" className={`${NAME_COL} p-0 text-left align-middle font-normal`}>
+                    {onRowMenu ? (
+                        <button
+                            type="button"
+                            onClick={() => onRowMenu(placement)}
+                            aria-haspopup="dialog"
+                            aria-label={`${name}: row actions`}
+                            className="block w-full min-w-0 px-2 py-1 text-left hover:bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500"
+                        >
+                            {nameText}
+                        </button>
+                    ) : (
+                        <div className="px-2 py-1">{nameText}</div>
+                    )}
                 </th>
                 {days.map((date) => {
                     const label = `${name}, ${date} ${weekdayShort(date)}`;
@@ -78,15 +95,22 @@ const GridRow = memo(
             </tr>
         );
     },
-    (a, b) => a.sig === b.sig && a.placement === b.placement && a.days === b.days && a.today === b.today && a.onOpen === b.onOpen
+    (a, b) =>
+        a.sig === b.sig &&
+        a.placement === b.placement &&
+        a.days === b.days &&
+        a.today === b.today &&
+        a.onOpen === b.onOpen &&
+        a.onRowMenu === b.onRowMenu
 );
 
 /**
  * Month view (lg default, F-28): a grid with a sticky first column (name and code; 112 px on phones, 176 px on lg)
  * and one 36 px column per day. It scrolls sideways on phones. Tapping a cell opens the cell sheet.
- * Days outside a placement's dates are hatched and cannot be tapped.
+ * Days outside a placement's dates are hatched and cannot be tapped. Tapping a name opens the row menu
+ * (`onRowMenu(placement)`, F-29 "Mark remaining as Present for <name>").
  */
-export default function MonthGrid({ placements, days, cells, today, onOpen }) {
+export default function MonthGrid({ placements, days, cells, today, onOpen, onRowMenu }) {
     return (
         <div className="overflow-x-auto rounded-lg border border-line bg-surface">
             <table className="border-separate border-spacing-0 text-center">
@@ -129,6 +153,7 @@ export default function MonthGrid({ placements, days, cells, today, onOpen }) {
                                 sig={sig.join(',')}
                                 today={today}
                                 onOpen={onOpen}
+                                onRowMenu={onRowMenu}
                             />
                         );
                     })}

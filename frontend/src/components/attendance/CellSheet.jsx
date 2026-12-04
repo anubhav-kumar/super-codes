@@ -9,7 +9,7 @@ import Sheet from '../ui/Sheet.jsx';
 /**
  * One day of one placement (F-28): the seven statuses with color dots, a note, Save and Clear.
  * A single instance serves the whole sheet; `target` picks the cell ({ placement, date }) or null when closed.
- *   cell       the merged cell ({ status, note, sync, itemId, error }) or undefined (Unmarked)
+ *   cell       the merged cell ({ status, note, sync, itemId, error, batch }) or undefined (Unmarked)
  *   onSave({ status, note }), onClear(), onRetry(itemId), onDiscard(itemId), onClose()
  * Saving and clearing work offline: they go through the outbox and show as pending.
  */
@@ -87,10 +87,15 @@ export default function CellSheet({ target, cell, onSave, onClear, onRetry, onDi
                         }
                     >
                         {statusLabel(cell.status)} was not saved.
+                        {cell.batch > 1 &&
+                            ` It is part of "Mark remaining as Present" (${cell.batch} days): Retry and Discard apply to all of them.`}
                     </Alert>
                 )}
                 {cell && cell.sync === 'pending' && (
-                    <p className="text-sm text-warning-700">Waiting to sync: {statusLabel(cell.status)}.</p>
+                    <p className="text-sm text-warning-700">
+                        Waiting to sync: {statusLabel(cell.status)}
+                        {cell.batch > 0 ? ' (Mark remaining as Present)' : ''}.
+                    </p>
                 )}
                 {impliedOff && (
                     <p className="text-sm text-ink-muted">A weekly off day under the contract. Nothing is saved for it yet.</p>

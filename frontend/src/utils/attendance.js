@@ -81,6 +81,40 @@ export function isWeeklyOff(placement, date) {
     return weeklyOffDays(placement).includes(weekdayCode(date));
 }
 
+/** True for an outbox item of "Mark remaining as Present" (F-29): a FILL_UNMARKED batch of many days. */
+export const isFillItem = (item) => Boolean(item && item.meta && item.meta.op === 'fill');
+
+/**
+ * The default "Up to" day of "Mark remaining as Present" (F-29): today in the current month, the month's last
+ * day in a past month. A future month also defaults to its last day (the sheet warns that the days are ahead).
+ */
+export function defaultFillUpTo(days, today) {
+    if (days.includes(today)) return today;
+    return days[days.length - 1];
+}
+
+/**
+ * The days "Mark remaining as Present" fills (F-29), in placement order, then date order:
+ * every day of `days` up to `upTo` that is inside the placement's dates, is not a contract weekly off day, and has
+ * no status in the merged view (`cells`: server data plus this device's unsynced changes, so a pending change counts
+ * as a status, and a pending Clear counts as Unmarked). Holidays are entries, so they are never filled.
+ *   -> [{ placementId, date }]
+ */
+export function remainingWorkingCells({ placements, days, cells, upTo }) {
+    const out = [];
+    if (!upTo) return out;
+    for (const p of placements) {
+        for (const date of days) {
+            if (date > upTo) break;
+            if (!isInPlacement(p, date) || isWeeklyOff(p, date)) continue;
+            const cell = cells.get(cellKey(p.placementId, date));
+            if (cell && cell.status) continue;
+            out.push({ placementId: p.placementId, date });
+        }
+    }
+    return out;
+}
+
 /** "Ravi Kumar · EMP-001" */
 export function employeeLabel(placement) {
     return [placement.employeeName || 'Unknown employee', placement.employeeCode].filter(Boolean).join(' · ');
