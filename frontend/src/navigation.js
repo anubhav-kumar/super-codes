@@ -13,6 +13,7 @@ export const NAV_ITEMS = [
     { to: '/settings/agency', label: 'Agency profile', icon: Landmark, order: 85, mobile: 'more' },
     // P-03
     // P-04
+    { to: '/clients', label: 'Clients', icon: Building2, order: 50, mobile: 'bar' },
     // P-06
     // P-07
     // P-08
