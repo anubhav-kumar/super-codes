@@ -1,7 +1,7 @@
-import { request } from './client.js';
+import { request, requestAllPages } from './client.js';
 
 /**
- * Salary entries (API contract P-05, service salaries: /salaries). Every call sends the token. Online only.
+ * Salary entries (API contract P-05, service salaries: /salaries). Every call sends the token. Writes are online only.
  * Salary: { id, employeeId, amount, currency, effectiveFrom: 'YYYY-MM-DD', note | null, createdAt, updatedAt }.
  * `amount` is the monthly gross salary.
  */
@@ -16,4 +16,15 @@ import { request } from './client.js';
  */
 export function createSalary(employeeId, data) {
     return request('/salaries', { method: 'POST', body: { ...data, employeeId } });
+}
+
+/**
+ * F-19. GET /salaries?employeeId={employeeId} (unpaged) -> { items: [Salary], nextToken: null }: every entry of
+ * the employee, newest effectiveFrom first. An unknown employee gives an empty list (no 404).
+ * 400 VALIDATION_FAILED when employeeId is missing or not a UUID. The URL is stable, so the service worker's
+ * api-get cache serves it offline for an employee opened before. The current and upcoming entries are worked
+ * out on the device (salaryTimeline.js).
+ */
+export function listSalaries(employeeId, { signal } = {}) {
+    return requestAllPages(`/salaries?employeeId=${encodeURIComponent(employeeId)}`, { signal });
 }
