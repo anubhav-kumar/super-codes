@@ -19,3 +19,27 @@ import { request } from './client.js';
 export function createPlacement(contractId, data) {
     return request(`/contracts/${encodeURIComponent(contractId)}/placements`, { method: 'POST', body: data });
 }
+
+/**
+ * F-26. PUT /contracts/placements/{placementId} -> 200 Placement. Full replace of the editable fields, same rules as
+ * the create: { role, rateType, rateAmount, startDate, endDate | null }. The employee and contract cannot change.
+ * endDate null on a contract with an end date is stored as the contract's end date. Allowed on Active and Ended
+ * contracts. 400 VALIDATION_FAILED, 404 PLACEMENT_NOT_FOUND, 409 PLACEMENT_OUTSIDE_CONTRACT,
+ * 409 PLACEMENT_OVERLAP (details [{ field: 'placements', message: <placementId> }]).
+ */
+export function updatePlacement(placementId, data) {
+    return request(`/contracts/placements/${encodeURIComponent(placementId)}`, { method: 'PUT', body: data });
+}
+
+/**
+ * F-26. POST /contracts/placements/{placementId}/end with { endDate } (on or after the placement's start) -> 200
+ * Placement. 400 VALIDATION_FAILED, 404 PLACEMENT_NOT_FOUND, 409 PLACEMENT_OUTSIDE_CONTRACT (after the contract's
+ * end), 409 PLACEMENT_OVERLAP (only when the new end is later than the current one and reaches another placement
+ * of the employee on this contract).
+ */
+export function endPlacement(placementId, endDate) {
+    return request(`/contracts/placements/${encodeURIComponent(placementId)}/end`, {
+        method: 'POST',
+        body: { endDate },
+    });
+}

@@ -19,12 +19,13 @@ import useResource from '../hooks/useResource.js';
 import useToast from '../hooks/useToast.js';
 import { currencyName } from '../utils/currencies.js';
 import { formatDate, todayIso } from '../utils/format.js';
-import { currentFirst, isCurrent } from '../utils/placements.js';
+import { currentFirst, isCurrent, mergeWrittenPlacement } from '../utils/placements.js';
 
 const LINK = 'text-primary-600 underline-offset-2 hover:text-primary-700 hover:underline';
 
-// F-25: after "Add employee", how often and how far apart to reload while the new placement is missing from
-// GET /contracts/{contractId} (its placements come from an eventually consistent index, about 1 s behind).
+// F-25 / F-26: after onboarding, editing or ending a placement, how often and how far apart to reload while
+// GET /contracts/{contractId} misses it or lists an older copy (its placements come from an eventually consistent
+// index, about 1 s behind).
 const NEW_PLACEMENT_POLLS = 3;
 const NEW_PLACEMENT_POLL_MS = 1500;
 
@@ -75,8 +76,12 @@ function ClientLink({ contract }) {
  * location.state.placement. Until a load includes it, it is merged into the shown placements and the contract is
  * reloaded up to NEW_PLACEMENT_POLLS times, NEW_PLACEMENT_POLL_MS apart (which also refreshes the cached copy).
  *
- * Later P-06 features plug in at the marked places:
- *   F-26 Edit or end placement  -> the `action` slot of each ContractPlacementRow
+ * F-26: each placement row has "Edit" (to /contracts/:contractId/placements/:placementId/edit, passing the row's
+ * Placement in the link state), where the placement is edited or ended. It is disabled offline, with "Connect to
+ * the internet to …" in the Placements card. The edit screen comes back with the updated Placement in
+ * location.state.placement; it replaces the listed copy while the loaded one is older (updatedAt), with the same
+ * reloads as F-25, until a load agrees.
+ *
  * No other pipeline registers sections on contract details (frontend plan section 3), so this page renders
  * no DetailSections.
  */
@@ -96,21 +101,15 @@ export default function ContractDetailsPage() {
         !(loaded.data && loaded.data.status === CONTRACT_STATUS.ENDED);
     const withEnded = useEnded ? { ...loaded, data: endedDetails } : loaded;
 
-    // F-25: the placement just created, shown until a load of the contract includes it.
-    const newPlacement = location.state && location.state.placement;
-    const missingPlacement =
-        withEnded.status === 'loaded' &&
-        newPlacement &&
-        newPlacement.contractId === contractId &&
-        withEnded.data &&
-        !(withEnded.data.placements || []).some((p) => p.id === newPlacement.id)
-            ? newPlacement
+    // F-25 / F-26: the placement just created, edited or ended, shown until a load of the contract agrees with it.
+    const written = location.state && location.state.placement;
+    const merged =
+        withEnded.status === 'loaded' && withEnded.data && written && written.contractId === contractId
+            ? mergeWrittenPlacement(withEnded.data.placements, written)
             : null;
+    const missingPlacement = merged && merged.pending ? written : null;
     const resource = missingPlacement
-        ? {
-              ...withEnded,
-              data: { ...withEnded.data, placements: [missingPlacement, ...(withEnded.data.placements || [])] },
-          }
+        ? { ...withEnded, data: { ...withEnded.data, placements: merged.placements } }
         : withEnded;
     const contract = resource.status === 'loaded' ? resource.data : null;
 
@@ -208,9 +207,11 @@ function ContractDetails({ contract }) {
     const ended = contract.status === CONTRACT_STATUS.ENDED;
     const { online } = useOnlineStatus();
     const canAdd = !ended && online;
-    let addHint = null;
-    if (ended) addHint = "This contract has ended. It can't get new placements.";
-    else if (!online) addHint = 'Connect to the internet to add employees.';
+    const hints = [];
+    if (ended) hints.push("This contract has ended. It can't get new placements.");
+    if (!online) hints.push(ended ? 'Connect to the internet to edit placements.' : 'Connect to the internet to add or edit placements.');
+    const editPath = (p) =>
+        `/contracts/${encodeURIComponent(contract.id)}/placements/${encodeURIComponent(p.id)}/edit`;
 
     return (
         <>
@@ -247,7 +248,9 @@ function ContractDetails({ contract }) {
                     </Button>
                 }
             >
-                {addHint && <p className="border-b border-line px-4 py-2 text-sm text-ink-muted">{addHint}</p>}
+                {hints.length > 0 && (
+                    <p className="border-b border-line px-4 py-2 text-sm text-ink-muted">{hints.join(' ')}</p>
+                )}
                 {placements.length === 0 ? (
                     <div className="flex items-center gap-3 px-4 py-4 text-sm text-ink-muted">
                         <Users aria-hidden="true" className="h-5 w-5 shrink-0" />
@@ -256,8 +259,25 @@ function ContractDetails({ contract }) {
                 ) : (
                     <ul className="divide-y divide-line">
                         {placements.map((p) => (
-                            // F-26: pass `action` to edit or end this placement (to /placements/:placementId/edit).
-                            <ContractPlacementRow key={p.id} placement={p} currency={contract.currency} today={today} />
+                            <ContractPlacementRow
+                                key={p.id}
+                                placement={p}
+                                currency={contract.currency}
+                                today={today}
+                                action={
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        icon={Pencil}
+                                        to={online ? editPath(p) : undefined}
+                                        state={online ? { placement: p } : undefined}
+                                        disabled={!online}
+                                        aria-label={`Edit placement of ${p.employeeName || 'unknown employee'}`}
+                                    >
+                                        Edit
+                                    </Button>
+                                }
+                            />
                         ))}
                     </ul>
                 )}

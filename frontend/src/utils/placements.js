@@ -44,3 +44,30 @@ export function placementBadge(placement, today = todayIso()) {
     if (isUpcoming(placement, today)) return { label: 'Upcoming', tone: 'primary' };
     return null;
 }
+
+/**
+ * True when `listed` (a placement in a loaded GET /contracts/{contractId}) is at least as new as `written` (the
+ * Placement a create, edit or end returned). Uses updatedAt when both have it, else compares the editable fields.
+ */
+export function isUpToDate(listed, written) {
+    if (!listed || !written) return false;
+    if (listed.updatedAt && written.updatedAt) return listed.updatedAt >= written.updatedAt;
+    return ['role', 'rateType', 'rateAmount', 'startDate', 'endDate'].every(
+        (key) => (listed[key] ?? null) === (written[key] ?? null)
+    );
+}
+
+/**
+ * The contract's placements with `written` (a Placement just created, edited or ended) merged in: added when the
+ * list lacks it, or put in place of an older listed copy. The contract's placements come from an eventually
+ * consistent index (about 1 s behind) and may also be a cached copy. Returns { placements, pending }, where
+ * pending is true while the list does not agree with `written` yet.
+ */
+export function mergeWrittenPlacement(placements, written) {
+    const list = Array.isArray(placements) ? placements : [];
+    if (!written || !written.id) return { placements: list, pending: false };
+    const listed = list.find((p) => p.id === written.id);
+    if (!listed) return { placements: [written, ...list], pending: true };
+    if (isUpToDate(listed, written)) return { placements: list, pending: false };
+    return { placements: list.map((p) => (p.id === written.id ? written : p)), pending: true };
+}

@@ -90,6 +90,20 @@ export function placementFormToBody(form) {
     return body;
 }
 
+/**
+ * Request body for PUT /contracts/placements/{placementId} (F-26): the editable fields only (no employeeId).
+ * An empty end date is sent as null (the backend then uses the contract's end date, if any).
+ */
+export function placementFormToUpdateBody(form) {
+    return {
+        role: form.role.trim(),
+        rateType: form.rateType,
+        rateAmount: Number(form.rateAmount),
+        startDate: form.startDate,
+        endDate: form.endDate || null,
+    };
+}
+
 function validate(form, employee, contract, { lockedEmployee }) {
     const cStart = contract.startDate;
     const cEnd = contract.endDate;
@@ -166,6 +180,8 @@ function rateHint(rateType, currency) {
  *   toBody          form -> request body (default placementFormToBody, the create body)
  *   endDateHint     overrides the hint under the end date
  *   describeError   (error) -> banner text, or null for the form's default text / the error's own message
+ *   extraActions    a node shown on the left of Save / Cancel (F-26: "End placement")
+ *   With lockedEmployee, a 409 PLACEMENT_OVERLAP is shown in the banner (the read-only employee field shows no error).
  *
  * - Employee: EmployeeSelect, Active employees only. Each row shows the employee's existing dates on this contract.
  * - Rate type: Daily rate or Monthly rate (default Daily). Rate: > 0, at most 2 decimals, in the contract currency.
@@ -189,6 +205,7 @@ export default function PlacementForm({
     toBody = placementFormToBody,
     endDateHint,
     describeError,
+    extraActions,
 }) {
     const [form, setForm] = useState(initialValues);
     const [employee, setEmployee] = useState(initialEmployee);
@@ -261,6 +278,7 @@ export default function PlacementForm({
         if (rejection.code === 'PLACEMENT_OVERLAP') {
             const dates = overlapDates(rejection.error, others);
             employeeServerError = dates.length ? `${OVERLAP_MESSAGE} (${dates.join(', ')}).` : `${OVERLAP_MESSAGE}.`;
+            if (lockedEmployee) employeeServerError += ' Change the dates so they do not overlap.';
         } else if (rejection.code === 'EMPLOYEE_INACTIVE') {
             employeeServerError = INACTIVE_MESSAGE;
         } else {
@@ -270,14 +288,16 @@ export default function PlacementForm({
 
     const serverFieldError = (name) => (changed[name] ? null : save.fieldErrors[name] || null);
     const fieldError = (name) =>
-        errors[name] || serverFieldError(name) || (name === 'employeeId' ? employeeServerError : null);
+        errors[name] || serverFieldError(name) || (name === 'employeeId' && !lockedEmployee ? employeeServerError : null);
     const hasServerFieldErrors = FIELDS.some((name) => save.fieldErrors[name]);
     const errorCode = save.error && save.error.code;
     const showFormError =
         save.error && !EMPLOYEE_REJECTIONS[errorCode] && !(errorCode === 'VALIDATION_FAILED' && hasServerFieldErrors);
-    const formError = showFormError
+    let formError = showFormError
         ? (describeError && describeError(save.error)) || defaultErrorText(save.error, contract) || save.error
         : null;
+    // A locked employee field cannot show the rejection, so it goes in the banner.
+    if (lockedEmployee && employeeServerError) formError = employeeServerError;
 
     const field = (name) => ({
         name,
@@ -385,7 +405,7 @@ export default function PlacementForm({
                 </div>
             </Card>
 
-            <FormActions submitLabel={submitLabel} submitting={save.running} cancelTo={cancelTo} />
+            <FormActions submitLabel={submitLabel} submitting={save.running} cancelTo={cancelTo} extra={extraActions} />
         </form>
     );
 }
