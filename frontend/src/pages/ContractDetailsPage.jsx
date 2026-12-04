@@ -1,5 +1,5 @@
-import { CircleStop, Pencil, Users } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { CircleStop, Pencil, UserPlus, Users } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { getContract } from '../api/contracts.js';
 import { CONTRACT_STATUS, contractStatusBadge } from '../components/contracts/contractList.js';
@@ -14,6 +14,7 @@ import Card from '../components/ui/Card.jsx';
 import DetailList from '../components/ui/DetailList.jsx';
 import Skeleton from '../components/ui/Skeleton.jsx';
 import StatusBadge from '../components/ui/StatusBadge.jsx';
+import useOnlineStatus from '../hooks/useOnlineStatus.js';
 import useResource from '../hooks/useResource.js';
 import useToast from '../hooks/useToast.js';
 import { currencyName } from '../utils/currencies.js';
@@ -21,6 +22,11 @@ import { formatDate, todayIso } from '../utils/format.js';
 import { currentFirst, isCurrent } from '../utils/placements.js';
 
 const LINK = 'text-primary-600 underline-offset-2 hover:text-primary-700 hover:underline';
+
+// F-25: after "Add employee", how often and how far apart to reload while the new placement is missing from
+// GET /contracts/{contractId} (its placements come from an eventually consistent index, about 1 s behind).
+const NEW_PLACEMENT_POLLS = 3;
+const NEW_PLACEMENT_POLL_MS = 1500;
 
 function currencyLabel(code) {
     if (!code) return '';
@@ -63,8 +69,13 @@ function ClientLink({ contract }) {
  * ContractDetails the API returned and reloads the contract (a network GET that also refreshes the cached copy
  * the Contracts list and this screen read offline).
  *
+ * F-25: the Placements card has "Add employee" (to /contracts/:contractId/placements/new). It is disabled on Ended
+ * contracts ("This contract has ended. It can't get new placements.") and offline ("Connect to the internet to add
+ * employees."). After a create, the onboard screen comes back here with the created Placement in
+ * location.state.placement. Until a load includes it, it is merged into the shown placements and the contract is
+ * reloaded up to NEW_PLACEMENT_POLLS times, NEW_PLACEMENT_POLL_MS apart (which also refreshes the cached copy).
+ *
  * Later P-06 features plug in at the marked places:
- *   F-25 Onboard employee       -> "Add employee" in the Placements card `actions`
  *   F-26 Edit or end placement  -> the `action` slot of each ContractPlacementRow
  * No other pipeline registers sections on contract details (frontend plan section 3), so this page renders
  * no DetailSections.
@@ -83,8 +94,36 @@ export default function ContractDetailsPage() {
         endedDetails &&
         endedDetails.id === contractId &&
         !(loaded.data && loaded.data.status === CONTRACT_STATUS.ENDED);
-    const resource = useEnded ? { ...loaded, data: endedDetails } : loaded;
+    const withEnded = useEnded ? { ...loaded, data: endedDetails } : loaded;
+
+    // F-25: the placement just created, shown until a load of the contract includes it.
+    const newPlacement = location.state && location.state.placement;
+    const missingPlacement =
+        withEnded.status === 'loaded' &&
+        newPlacement &&
+        newPlacement.contractId === contractId &&
+        withEnded.data &&
+        !(withEnded.data.placements || []).some((p) => p.id === newPlacement.id)
+            ? newPlacement
+            : null;
+    const resource = missingPlacement
+        ? {
+              ...withEnded,
+              data: { ...withEnded.data, placements: [missingPlacement, ...(withEnded.data.placements || [])] },
+          }
+        : withEnded;
     const contract = resource.status === 'loaded' ? resource.data : null;
+
+    const polls = useRef(0);
+    const { reload, refreshing, fetchedAt } = loaded;
+    useEffect(() => {
+        if (!missingPlacement || refreshing || polls.current >= NEW_PLACEMENT_POLLS) return undefined;
+        const timer = setTimeout(() => {
+            polls.current += 1;
+            reload();
+        }, NEW_PLACEMENT_POLL_MS);
+        return () => clearTimeout(timer);
+    }, [missingPlacement, refreshing, fetchedAt, reload]);
 
     // Right after F-21 creates a contract, its reference and client are known before the details load.
     const state = location.state && location.state.contract;
@@ -167,6 +206,11 @@ function ContractDetails({ contract }) {
     const currentCount = placements.filter((p) => isCurrent(p, today)).length;
     const badge = contractStatusBadge(contract);
     const ended = contract.status === CONTRACT_STATUS.ENDED;
+    const { online } = useOnlineStatus();
+    const canAdd = !ended && online;
+    let addHint = null;
+    if (ended) addHint = "This contract has ended. It can't get new placements.";
+    else if (!online) addHint = 'Connect to the internet to add employees.';
 
     return (
         <>
@@ -188,9 +232,22 @@ function ContractDetails({ contract }) {
                 />
             </Card>
 
-            {/* F-25: pass `actions` to this Card: "Add employee" (to /contracts/:contractId/placements/new),
-                disabled on Ended contracts with "This contract has ended." */}
-            <Card title={placements.length ? `Placements · ${currentCount} current` : 'Placements'} padded={false}>
+            <Card
+                title={placements.length ? `Placements · ${currentCount} current` : 'Placements'}
+                padded={false}
+                actions={
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={UserPlus}
+                        to={canAdd ? `/contracts/${encodeURIComponent(contract.id)}/placements/new` : undefined}
+                        disabled={!canAdd}
+                    >
+                        Add employee
+                    </Button>
+                }
+            >
+                {addHint && <p className="border-b border-line px-4 py-2 text-sm text-ink-muted">{addHint}</p>}
                 {placements.length === 0 ? (
                     <div className="flex items-center gap-3 px-4 py-4 text-sm text-ink-muted">
                         <Users aria-hidden="true" className="h-5 w-5 shrink-0" />
