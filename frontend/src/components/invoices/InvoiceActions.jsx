@@ -6,6 +6,7 @@ import { cancelStaleNotice } from './cancel.js';
 import DraftMoreMenu from './DraftMoreMenu.jsx';
 import { rememberChangedInvoice } from './invoiceChanges.js';
 import { INVOICE_STATUS } from './invoiceStatus.js';
+import InvoicePdfActions from './InvoicePdfActions.jsx';
 import IssueDialog from './IssueDialog.jsx';
 import { issueBlocker, issueStaleNotice } from './issue.js';
 import RecalculateDialog, { RecalculateSummary } from './RecalculateDialog.jsx';
@@ -30,8 +31,8 @@ import RecalculateDialog, { RecalculateSummary } from './RecalculateDialog.jsx';
  *     cancelled Invoice is remembered for the lists (invoiceChanges.js) and handed to the page with the toast
  *     "Invoice INV-1042 cancelled". 404 / 409 INVOICE_NOT_ISSUED: onStale(error, notice).
  *   - CANCELLED: no header action; the page's "Cancelled" Alert offers "Generate new draft" (F-32 form).
- * Planned slots (frontend plan section 5, "Invoice details"):
- *   - Every status: P-09 <InvoicePdfActions invoice={invoice} /> (F-39 Download, F-40 Share).
+ *   - Every status: P-09 InvoicePdfActions (first): F-39 "Download PDF" and F-40 "Share PDF" (both icon only on phones; Share only where files can be shared).
+ *     It also works offline and on a cached copy.
  * Every action except the PDF is online only: disabled offline; the page shows "Connect to the internet to …".
  *
  *   invoice    the Invoice on screen
@@ -55,6 +56,7 @@ export default function InvoiceActions({ invoice, editable = false, writable = f
 
     return (
         <>
+            <InvoicePdfActions invoice={invoice} />
             {draft && (
                 <Button
                     size="sm"
