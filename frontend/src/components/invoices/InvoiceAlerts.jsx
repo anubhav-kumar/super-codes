@@ -4,8 +4,8 @@ import Alert from '../ui/Alert.jsx';
 import Button from '../ui/Button.jsx';
 import { INVOICE_STATUS } from './invoiceStatus.js';
 
-/** "Priya Nair (3), John Tan (1)" from the UNMARKED_DAYS warnings. */
-function unmarkedNames(warnings) {
+/** "Priya Nair (3), John Tan (1)" from the UNMARKED_DAYS warnings. Also used by GenerateDraftsResult (F-33). */
+export function unmarkedNames(warnings) {
     return warnings.map((w) => `${w.employeeName || w.employeeCode || 'Unknown employee'} (${formatDays(w.unmarkedDays)})`).join(', ');
 }
 
