@@ -1,0 +1,111 @@
+# Agency service: agency profile, invoice settings and logo (routes under /agency).
+# Owns the table agency (one item, id "PROFILE"). The invoices service (P-08) reads it and
+# updates nextInvoiceNumber when an invoice is issued.
+# F-07 (logo upload) adds FILES_BUCKET, the s3:PutObject statement on agency/* and its functions below.
+service: contractor-invoicing-agency
+
+frameworkVersion: '3'
+
+custom:
+  prefix: contractor-invoicing-${sls:stage}
+  tableArn: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/contractor-invoicing-${sls:stage}
+  # Shared CORS setting for every route (copied from services/health/serverless.yml).
+  cors:
+    origin: '*'
+    headers:
+      - Content-Type
+      - Authorization
+      - Idempotency-Key
+      - X-Amz-Date
+      - X-Api-Key
+      - X-Amz-Security-Token
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'prod'}
+  region: ${opt:region, 'ap-south-1'}
+  deploymentMethod: direct
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  apiGateway:
+    restApiId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiId}
+    restApiRootResourceId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiRootResourceId}
+  environment:
+    STAGE: ${sls:stage}
+    USERS_TABLE: ${self:custom.prefix}-users
+    SESSIONS_TABLE: ${self:custom.prefix}-sessions
+    AGENCY_TABLE: ${self:custom.prefix}-agency
+    # logoUrl = FILES_BASE_URL + "/" + logoKey (common/s3.fileUrl)
+    FILES_BASE_URL: ${cf:contractor-invoicing-storage-${sls:stage}.FilesBaseUrl}
+  iam:
+    role:
+      statements:
+        # Authentication reads (common/auth), owned by the auth service.
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+          Resource:
+            - ${self:custom.tableArn}-users
+            - ${self:custom.tableArn}-sessions
+        # Own table (backend plan section 5, P-02).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+          Resource:
+            - ${self:custom.tableArn}-agency
+
+package:
+  patterns:
+    - '!node_modules/**'
+    - '!tests/**'
+    - '!package-lock.json'
+
+layers:
+  common:
+    path: ../../libs/common
+    name: ${self:service}-${sls:stage}-common
+    description: contractor-invoicing common layer (common modules + vendored AWS SDK v3)
+    compatibleRuntimes:
+      - nodejs20.x
+
+functions:
+  # F-06 Edit agency profile and invoice settings
+  getProfile:
+    handler: handlers/getProfile.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: agency/profile
+          method: get
+          cors: ${self:custom.cors}
+
+  putProfile:
+    handler: handlers/putProfile.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: agency/profile
+          method: put
+          cors: ${self:custom.cors}
+
+resources:
+  Resources:
+    AgencyTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-agency
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH

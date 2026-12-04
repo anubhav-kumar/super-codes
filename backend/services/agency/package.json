@@ -1,0 +1,7 @@
+{
+  "name": "contractor-invoicing-agency",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agency service: agency profile, invoice settings and logo (table agency)",
+  "license": "UNLICENSED"
+}
