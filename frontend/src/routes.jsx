@@ -13,6 +13,7 @@ export const ROUTES = [
     { path: '/team', Page: lazy(() => import('./pages/TeamPage.jsx')) },
     { path: '/account/password', Page: lazy(() => import('./pages/ChangePasswordPage.jsx')) },
     // P-02
+    { path: '/settings/agency', Page: lazy(() => import('./pages/AgencyProfilePage.jsx')) },
     // P-03
     // P-04
     // P-05
