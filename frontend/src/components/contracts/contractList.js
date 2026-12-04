@@ -53,3 +53,19 @@ export function contractStatusBadge(contract) {
 
 /** /contracts/:id */
 export const contractPath = (contract) => `/contracts/${encodeURIComponent(contract.id)}`;
+
+/**
+ * The placements a 409 error names (PLACEMENT_OUTSIDE_CONTRACT, PLACEMENTS_START_AFTER_END: details
+ * [{ field: 'placements', message: <placementId> }]), looked up in the contract's placements, as
+ * "Ravi Kumar (2026-02-01 → open)". Ids not in `placements` are skipped.
+ */
+export function namedPlacements(error, placements) {
+    const ids = new Set(
+        ((error && Array.isArray(error.details) && error.details) || [])
+            .filter((d) => d && d.field === 'placements' && d.message)
+            .map((d) => String(d.message))
+    );
+    return (placements || [])
+        .filter((p) => ids.has(String(p.id)))
+        .map((p) => `${p.employeeName || 'Unknown employee'} (${contractDates(p)})`);
+}

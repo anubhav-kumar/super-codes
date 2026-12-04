@@ -45,3 +45,25 @@ export function listClientContracts(clientId, { signal } = {}) {
 export function getContract(contractId, { signal } = {}) {
     return request(`/contracts/${encodeURIComponent(contractId)}`, { signal });
 }
+
+/**
+ * PUT /contracts/{contractId} -> 200 Contract. Full replace of the editable fields:
+ *   { reference (1-100), startDate, endDate (>= startDate) | null, weeklyOffDays: [...], notes (<= 2000) | null }.
+ * The client cannot change (clientId is not sent). Allowed on ACTIVE and ENDED contracts; the status does not change.
+ * 400 VALIDATION_FAILED (details [{ field, message }]; also an end date cleared on an ENDED contract),
+ * 404 CONTRACT_NOT_FOUND, 409 PLACEMENT_OUTSIDE_CONTRACT (the new dates would leave placements outside;
+ * details [{ field: 'placements', message: <placementId> }]).
+ */
+export function updateContract(contractId, data) {
+    return request(`/contracts/${encodeURIComponent(contractId)}`, { method: 'PUT', body: data });
+}
+
+/**
+ * POST /contracts/{contractId}/end with { endDate } (>= the contract's startDate) -> 200 ContractDetails, status
+ * ENDED. Every placement with no end date or a later one now ends on endDate (the backend does it).
+ * 400 VALIDATION_FAILED, 404 CONTRACT_NOT_FOUND, 409 CONTRACT_ENDED (already ended),
+ * 409 PLACEMENTS_START_AFTER_END (details [{ field: 'placements', message: <placementId> }]).
+ */
+export function endContract(contractId, endDate) {
+    return request(`/contracts/${encodeURIComponent(contractId)}/end`, { method: 'POST', body: { endDate } });
+}

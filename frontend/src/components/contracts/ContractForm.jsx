@@ -49,28 +49,66 @@ export function contractFormToBody(form) {
     return body;
 }
 
-function validate(form, client) {
+/** Edit form values from an API Contract (F-24). Missing end date and notes become ''. */
+export function contractToForm(contract) {
     return {
-        clientId: firstError(
-            requiredChoice(form.clientId, 'Client'),
-            client && client.id === form.clientId && client.status === CLIENT_STATUS.ARCHIVED ? ARCHIVED_MESSAGE : null
-        ),
+        clientId: contract.clientId || '',
+        reference: contract.reference || '',
+        startDate: contract.startDate || '',
+        endDate: contract.endDate || '',
+        weeklyOffDays: sortWeekdays(contract.weeklyOffDays),
+        notes: contract.notes || '',
+    };
+}
+
+/**
+ * Request body for PUT /contracts/{contractId} (F-24): a full replace of the editable fields. The client is not
+ * sent (it cannot change). An empty end date or notes is sent as null, which clears it.
+ */
+export function contractFormToUpdateBody(form) {
+    const notes = form.notes.trim();
+    return {
+        reference: form.reference.trim(),
+        startDate: form.startDate,
+        endDate: form.endDate || null,
+        weeklyOffDays: sortWeekdays(form.weeklyOffDays),
+        notes: notes || null,
+    };
+}
+
+function validate(form, client, { lockedClient = null, endDateRequired = false } = {}) {
+    return {
+        clientId: lockedClient
+            ? null
+            : firstError(
+                  requiredChoice(form.clientId, 'Client'),
+                  client && client.id === form.clientId && client.status === CLIENT_STATUS.ARCHIVED ? ARCHIVED_MESSAGE : null
+              ),
         reference: firstError(required(form.reference, 'Reference'), maxLength(form.reference.trim(), 100, 'reference')),
         startDate: required(form.startDate, 'Start date'),
-        endDate: isDateOnOrAfter(form.endDate, form.startDate),
+        endDate: firstError(
+            endDateRequired ? required(form.endDate, 'End date') : null,
+            isDateOnOrAfter(form.endDate, form.startDate)
+        ),
         weeklyOffDays: form.weeklyOffDays.length >= WEEKDAYS.length ? 'Leave at least one working day' : null,
         notes: maxLength(form.notes.trim(), 2000, 'notes'),
     };
 }
 
 /**
- * New contract form (F-21). F-24 (edit) can reuse it.
+ * Contract form: new contract (F-21) and edit contract (F-24).
  *
- *   initialValues  emptyContractForm({ clientId })
+ *   initialValues  emptyContractForm({ clientId }) (new) or contractToForm(contract) (edit)
  *   initialClient  the preset client ({ id, companyName, billingCurrency, status }) or null
  *   save           the page's useMutation() result (running, error, fieldErrors)
  *   onSubmit       async (body) => save.run(...)'s result ({ ok, data | error }); called only when the form is valid
  *   submitLabel, cancelTo
+ *   Edit only (F-24):
+ *   lockedClient   { name, currency }: the client is shown read-only (it cannot change) instead of ClientSelect
+ *   toBody         form -> request body (default contractFormToBody; edit passes contractFormToUpdateBody)
+ *   endDateRequired  the end date cannot be cleared (an Ended contract keeps its end date)
+ *   endDateHint, weeklyOffDaysHint  override the hints under those fields
+ *   describeError  (error) -> text for the banner, or null to show the error's own message
  *
  * - Client: ClientSelect, Active clients only. Once chosen, the hint shows "Bills in SGD" (the client's billing
  *   currency, which the contract bills in).
@@ -85,6 +123,12 @@ export default function ContractForm({
     onSubmit,
     submitLabel = 'Save',
     cancelTo,
+    lockedClient = null,
+    toBody = contractFormToBody,
+    endDateRequired = false,
+    endDateHint = 'Leave empty for an open-ended contract.',
+    weeklyOffDaysHint = 'The days off at this client each week.',
+    describeError,
 }) {
     const [form, setForm] = useState(initialValues);
     const [client, setClient] = useState(initialClient);
@@ -94,6 +138,7 @@ export default function ContractForm({
     // { id, code } of a client the server rejected in this visit.
     const [rejectedClient, setRejectedClient] = useState(null);
     const formRef = useRef(null);
+    const rules = { lockedClient, endDateRequired };
 
     const setField = (name, value) => {
         setForm((f) => ({ ...f, [name]: value }));
@@ -104,12 +149,14 @@ export default function ContractForm({
     const changeClient = (value, _event, chosen) => {
         setField('clientId', value);
         setClient(chosen || null);
-        setErrors((prev) => (prev.clientId ? { ...prev, clientId: validate({ ...form, clientId: value }, chosen).clientId } : prev));
+        setErrors((prev) =>
+            prev.clientId ? { ...prev, clientId: validate({ ...form, clientId: value }, chosen, rules).clientId } : prev
+        );
     };
 
     const revalidateShown = () =>
         setErrors((prev) => {
-            const all = validate(form, client);
+            const all = validate(form, client, rules);
             const out = {};
             for (const key of Object.keys(prev)) if (prev[key]) out[key] = all[key];
             return out;
@@ -127,7 +174,7 @@ export default function ContractForm({
     async function handleSubmit(event) {
         event.preventDefault();
         if (save.running) return;
-        const found = validate(form, client);
+        const found = validate(form, client, rules);
         setErrors(found);
         if (Object.values(found).some(Boolean)) {
             focusFirstError();
@@ -135,7 +182,7 @@ export default function ContractForm({
         }
 
         setChanged({});
-        const res = await onSubmit(contractFormToBody(form));
+        const res = await onSubmit(toBody(form));
         if (!res || res.ok) return;
         const code = res.error && res.error.code;
         if (CLIENT_ERROR_MESSAGES[code]) setRejectedClient({ id: form.clientId, code });
@@ -148,10 +195,9 @@ export default function ContractForm({
     const fieldError = (name) => errors[name] || serverFieldError(name) || (name === 'clientId' ? clientServerError : null);
     const hasServerFieldErrors = FIELDS.some((name) => save.fieldErrors[name]);
     const errorCode = save.error && save.error.code;
-    const formError =
-        save.error && !CLIENT_ERROR_MESSAGES[errorCode] && !(errorCode === 'VALIDATION_FAILED' && hasServerFieldErrors)
-            ? save.error
-            : null;
+    const showFormError =
+        save.error && !CLIENT_ERROR_MESSAGES[errorCode] && !(errorCode === 'VALIDATION_FAILED' && hasServerFieldErrors);
+    const formError = showFormError ? (describeError && describeError(save.error)) || save.error : null;
 
     const field = (name) => ({
         name,
@@ -169,16 +215,28 @@ export default function ContractForm({
 
             <Card>
                 <div className="space-y-4">
-                    <ClientSelect
-                        label="Client"
-                        name="clientId"
-                        value={form.clientId}
-                        onChange={changeClient}
-                        onBlur={revalidateShown}
-                        error={fieldError('clientId')}
-                        hint={currency ? `Bills in ${currency}` : "The contract bills in the client's billing currency."}
-                        required
-                    />
+                    {lockedClient ? (
+                        <TextField
+                            label="Client"
+                            name="clientName"
+                            value={lockedClient.name || 'Unknown client'}
+                            disabled
+                            hint={[lockedClient.currency && `Bills in ${lockedClient.currency}.`, "The client can't be changed."]
+                                .filter(Boolean)
+                                .join(' ')}
+                        />
+                    ) : (
+                        <ClientSelect
+                            label="Client"
+                            name="clientId"
+                            value={form.clientId}
+                            onChange={changeClient}
+                            onBlur={revalidateShown}
+                            error={fieldError('clientId')}
+                            hint={currency ? `Bills in ${currency}` : "The contract bills in the client's billing currency."}
+                            required
+                        />
+                    )}
                     <TextField
                         label="Reference"
                         {...field('reference')}
@@ -193,7 +251,8 @@ export default function ContractForm({
                             label="End date"
                             {...field('endDate')}
                             min={form.startDate || undefined}
-                            hint="Leave empty for an open-ended contract."
+                            hint={endDateHint}
+                            required={endDateRequired}
                         />
                     </div>
                     <WeekdayPicker
@@ -201,7 +260,7 @@ export default function ContractForm({
                         value={form.weeklyOffDays}
                         onChange={change('weeklyOffDays')}
                         error={fieldError('weeklyOffDays')}
-                        hint="The days off at this client each week."
+                        hint={weeklyOffDaysHint}
                     />
                 </div>
             </Card>

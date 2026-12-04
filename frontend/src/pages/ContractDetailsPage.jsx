@@ -1,8 +1,9 @@
-import { Users } from 'lucide-react';
-import { useMemo } from 'react';
+import { CircleStop, Pencil, Users } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { getContract } from '../api/contracts.js';
 import { CONTRACT_STATUS, contractStatusBadge } from '../components/contracts/contractList.js';
+import EndContractDialog from '../components/contracts/EndContractDialog.jsx';
 import { formatWeekdays } from '../components/contracts/WeekdayPicker.jsx';
 import PageContent from '../components/layout/PageContent.jsx';
 import PageHeader from '../components/layout/PageHeader.jsx';
@@ -14,6 +15,7 @@ import DetailList from '../components/ui/DetailList.jsx';
 import Skeleton from '../components/ui/Skeleton.jsx';
 import StatusBadge from '../components/ui/StatusBadge.jsx';
 import useResource from '../hooks/useResource.js';
+import useToast from '../hooks/useToast.js';
 import { currencyName } from '../utils/currencies.js';
 import { formatDate, todayIso } from '../utils/format.js';
 import { currentFirst, isCurrent } from '../utils/placements.js';
@@ -55,8 +57,13 @@ function ClientLink({ contract }) {
  * employee). Read offline: a contract opened before is shown from the service worker cache with the stale-data
  * notice; one never opened shows UnavailableOffline. An unknown contract shows "Contract not found".
  *
+ * F-24: the header has "Edit" (to /contracts/:contractId/edit) and, on Active contracts, "End contract", which
+ * opens EndContractDialog. Both are online only: offline, the edit screen disables Save and the dialog disables
+ * its confirm button, each with a "Connect to the internet to …" hint. After ending, the page shows the
+ * ContractDetails the API returned and reloads the contract (a network GET that also refreshes the cached copy
+ * the Contracts list and this screen read offline).
+ *
  * Later P-06 features plug in at the marked places:
- *   F-24 Edit and End contract  -> PageHeader `actions`
  *   F-25 Onboard employee       -> "Add employee" in the Placements card `actions`
  *   F-26 Edit or end placement  -> the `action` slot of each ContractPlacementRow
  * No other pipeline registers sections on contract details (frontend plan section 3), so this page renders
@@ -65,7 +72,18 @@ function ClientLink({ contract }) {
 export default function ContractDetailsPage() {
     const { contractId } = useParams();
     const location = useLocation();
-    const resource = useResource(({ signal }) => getContract(contractId, { signal }), [contractId]);
+    const toast = useToast();
+    const [ending, setEnding] = useState(false);
+    // The ContractDetails returned by POST .../end, shown until a load returns the contract as Ended
+    // (e.g. when the reload after ending is answered from the stale cached copy).
+    const [endedDetails, setEndedDetails] = useState(null);
+    const loaded = useResource(({ signal }) => getContract(contractId, { signal }), [contractId]);
+    const useEnded =
+        loaded.status === 'loaded' &&
+        endedDetails &&
+        endedDetails.id === contractId &&
+        !(loaded.data && loaded.data.status === CONTRACT_STATUS.ENDED);
+    const resource = useEnded ? { ...loaded, data: endedDetails } : loaded;
     const contract = resource.status === 'loaded' ? resource.data : null;
 
     // Right after F-21 creates a contract, its reference and client are known before the details load.
@@ -84,8 +102,46 @@ export default function ContractDetailsPage() {
 
     return (
         <>
-            {/* F-24: pass `actions` here: "Edit" (to /contracts/:contractId/edit) and "End contract". */}
-            <PageHeader title={title} subtitle={subtitle} backTo="/contracts" />
+            <PageHeader
+                title={title}
+                subtitle={subtitle}
+                backTo="/contracts"
+                actions={
+                    contract ? (
+                        <>
+                            <Button
+                                size="sm"
+                                variant="secondary"
+                                icon={Pencil}
+                                to={`/contracts/${encodeURIComponent(contract.id)}/edit`}
+                            >
+                                Edit
+                            </Button>
+                            {contract.status !== CONTRACT_STATUS.ENDED && (
+                                <Button size="sm" variant="secondary" icon={CircleStop} onClick={() => setEnding(true)}>
+                                    End contract
+                                </Button>
+                            )}
+                        </>
+                    ) : null
+                }
+            />
+            {contract && ending && contract.status !== CONTRACT_STATUS.ENDED && (
+                <EndContractDialog
+                    contract={contract}
+                    open
+                    onCancel={({ stale } = {}) => {
+                        setEnding(false);
+                        if (stale) resource.reload();
+                    }}
+                    onEnded={(details) => {
+                        setEnding(false);
+                        if (details && details.id === contractId) setEndedDetails(details);
+                        toast.show('Contract ended');
+                        resource.reload();
+                    }}
+                />
+            )}
             <PageContent>
                 <ResourceView
                     resource={resource}
