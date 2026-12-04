@@ -114,6 +114,17 @@ functions:
           method: get
           cors: ${self:custom.cors}
 
+  # F-23 View contract details
+  get:
+    handler: handlers/get.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/{contractId}
+          method: get
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     ContractsTable:

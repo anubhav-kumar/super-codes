@@ -1,20 +1,34 @@
 'use strict';
 
 /**
- * Reads shared by the contracts handlers: contracts and placements (own tables) and clients
- * (P-04 table, read only).
+ * Reads shared by the contracts handlers: contracts and placements (own tables), clients
+ * (P-04 table, read only) and employees (P-03 table, read only).
  */
 
-const { errors } = require('common');
-const { doc, commands, batchGetAll } = require('common/database');
+const { errors, ids } = require('common');
+const { doc, commands, batchGetAll, queryAll } = require('common/database');
 const { CONTRACT, contractsTable } = require('../models/contract');
 const { PLACEMENT, BY_CONTRACT_INDEX, placementsTable } = require('../models/placement');
 
 const CLIENT = 'CLIENT';
 const CLIENT_STATUS = { ACTIVE: 'ACTIVE', ARCHIVED: 'ARCHIVED' };
+const EMPLOYEE = 'EMPLOYEE';
 
 function clientsTable() {
     return process.env.CLIENTS_TABLE;
+}
+
+function employeesTable() {
+    return process.env.EMPLOYEES_TABLE;
+}
+
+const contractNotFound = () => errors.notFound('CONTRACT_NOT_FOUND', 'Contract not found');
+
+/** The lowercase {contractId} path parameter. A value that is not a UUID is 404 CONTRACT_NOT_FOUND (plan section 1.2). */
+function pathContractId(params) {
+    const value = params && params.contractId;
+    if (!ids.isUuid(value)) throw contractNotFound();
+    return value.toLowerCase();
 }
 
 const clientNotFound = () => errors.notFound('CLIENT_NOT_FOUND', 'Client not found');
@@ -26,6 +40,13 @@ async function getContract(id) {
         new commands.GetCommand({ TableName: contractsTable(), Key: { id }, ConsistentRead: true })
     );
     return Item && Item.entityType === CONTRACT ? Item : null;
+}
+
+/** The contract item with this id (consistent read), or 404 CONTRACT_NOT_FOUND. */
+async function requireContract(id) {
+    const contract = await getContract(id);
+    if (!contract) throw contractNotFound();
+    return contract;
 }
 
 /** The client item with this id (consistent read), or null. */
@@ -67,6 +88,41 @@ async function getClientsById(clientIds) {
 }
 
 /**
+ * The employee items with these ids, as a Map id -> item (one BatchGetItem per 100 distinct ids,
+ * UnprocessedKeys retried). Ids with no employee item are absent from the Map.
+ * Only the fields the Placement shape needs are read (fullName, employeeCode).
+ */
+async function getEmployeesById(employeeIds) {
+    const items = await batchGetAll(
+        employeesTable(),
+        [...new Set(employeeIds)].map((id) => ({ id })),
+        {
+            ProjectionExpression: '#id, #entityType, #fullName, #employeeCode',
+            ExpressionAttributeNames: {
+                '#id': 'id',
+                '#entityType': 'entityType',
+                '#fullName': 'fullName',
+                '#employeeCode': 'employeeCode',
+            },
+        }
+    );
+    return new Map(items.filter((item) => item.entityType === EMPLOYEE).map((item) => [item.id, item]));
+}
+
+/** Every placement item of a contract, startDate newest first (Query byContract, all pages). */
+function getContractPlacements(contractId) {
+    return queryAll({
+        TableName: placementsTable(),
+        IndexName: BY_CONTRACT_INDEX,
+        KeyConditionExpression: '#contractId = :contractId',
+        FilterExpression: '#entityType = :placement',
+        ExpressionAttributeNames: { '#contractId': 'contractId', '#entityType': 'entityType' },
+        ExpressionAttributeValues: { ':contractId': contractId, ':placement': PLACEMENT },
+        ScanIndexForward: false,
+    });
+}
+
+/**
  * Number of placements of a contract that are current on `today` ('YYYY-MM-DD'):
  * startDate <= today and (no endDate or endDate >= today). Query byContract with Select COUNT,
  * following LastEvaluatedKey so the count is complete.
@@ -100,11 +156,17 @@ async function countCurrentPlacements(contractId, today) {
 
 module.exports = {
     clientsTable,
+    employeesTable,
     clientNotFound,
     clientArchived,
+    contractNotFound,
+    pathContractId,
     getContract,
+    requireContract,
     getClient,
     requireActiveClient,
     getClientsById,
+    getEmployeesById,
+    getContractPlacements,
     countCurrentPlacements,
 };
