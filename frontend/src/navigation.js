@@ -1,0 +1,14 @@
+import { Home, CalendarCheck, Receipt, Users, Building2, FileText, UserCog, Landmark, KeyRound, LogOut } from 'lucide-react';
+
+// One line per item. Add lines only under your pipeline's marker. Display order comes from `order`, not line position.
+// mobile: 'bar' (bottom bar), 'more' (More sheet), 'hidden' (not on the phone bar or sheet)
+// Example: { to: '/employees', label: 'Employees', icon: Users, order: 40, mobile: 'bar' },
+export const NAV_ITEMS = [
+    // P-01
+    // P-02
+    // P-03
+    // P-04
+    // P-06
+    // P-07
+    // P-08
+];

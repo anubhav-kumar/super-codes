@@ -70,9 +70,9 @@ export default defineConfig(({ mode }) => {
                     start_url: '/',
                     scope: '/',
                     display: 'standalone',
-                    orientation: 'portrait',
-                    theme_color: '#0f172a',
-                    background_color: '#0f172a',
+                    orientation: 'any', // the attendance month grid can turn to landscape
+                    theme_color: '#4f46e5',
+                    background_color: '#f8fafc',
                     icons: [
                         { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
                         { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
