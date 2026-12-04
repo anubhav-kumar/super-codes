@@ -3,8 +3,8 @@
 const { handler, http, ids } = require('common');
 const { transactWrite } = require('common/database');
 const { conflict } = require('common/errors');
-const { CONTRACT, STATUS, contractsTable } = require('../models/contract');
-const { GUARD, placementsTable, employeeGuardId, newPlacementItem, datesOverlap, toPlacement } = require('../models/placement');
+const { STATUS } = require('../models/contract');
+const { placementsTable, newPlacementItem, toPlacement } = require('../models/placement');
 const {
     EMPLOYEE_STATUS,
     pathContractId,
@@ -15,14 +15,21 @@ const {
     getEmployee,
     getPlacement,
     getEmployeeGuard,
-    getPlacementsById,
 } = require('../utils/store');
+const {
+    MAX_ATTEMPTS,
+    sleep,
+    describePlacement,
+    isOutside,
+    outsideContract,
+    checkOverlap,
+    guardPlacements,
+    contractCheckItem,
+    guardUpdateItem,
+    isRetryable,
+} = require('../utils/placementWrites');
 const { validateDateRange } = require('../validators/contracts');
 const { newPlacement } = require('../validators/placements');
-
-const MAX_ATTEMPTS = 3;
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * POST /contracts/{contractId}/placements
@@ -58,7 +65,7 @@ module.exports.handler = handler.wrap(async ({ params, body }) => {
 
     for (let attempt = 1; ; attempt += 1) {
         const stored = await getPlacement(input.id);
-        if (stored) return http.ok(await describe(stored));
+        if (stored) return http.ok(await describePlacement(stored));
 
         const [contract, employee, guard] = await Promise.all([
             getContract(contractId),
@@ -76,25 +83,14 @@ module.exports.handler = handler.wrap(async ({ params, body }) => {
 
         const now = ids.nowIso();
         const placement = newPlacementItem(input, contract, now);
-        if (isOutside(placement, contract)) {
-            throw conflict('PLACEMENT_OUTSIDE_CONTRACT', `The placement must be within the contract dates (${contractRange(contract)})`);
-        }
-
-        const others = guard ? await getPlacementsById(guard.placementIds || []) : [];
-        const overlapping = others.filter((p) => p.contractId === contractId && datesOverlap(p, placement));
-        if (overlapping.length > 0) {
-            throw conflict(
-                'PLACEMENT_OVERLAP',
-                'This employee already has a placement on this contract for overlapping dates',
-                overlapping.map((p) => ({ field: 'placements', message: p.id }))
-            );
-        }
+        if (isOutside(placement, contract)) throw outsideContract(contract);
+        checkOverlap(placement, await guardPlacements(guard));
 
         try {
             await transactWrite([
                 { Put: { TableName: placementsTable(), Item: placement, ConditionExpression: 'attribute_not_exists(id)' } },
-                contractCheckItem(contract.id, placement),
-                guardUpdateItem(contractId, input.employeeId, placement.id, guard, now),
+                contractCheckItem(contract.id, placement, { activeOnly: true }),
+                guardUpdateItem(contractId, input.employeeId, guard, placement.id, now),
             ]);
         } catch (err) {
             if (!isRetryable(err) || attempt >= MAX_ATTEMPTS) throw err;
@@ -106,87 +102,3 @@ module.exports.handler = handler.wrap(async ({ params, body }) => {
         return http.created(toPlacement(placement, { contract, client, employee }));
     }
 });
-
-/** Public Placement of a stored item, with its contract, client and employee read live. */
-async function describe(item) {
-    const [contract, client, employee] = await Promise.all([
-        getContract(item.contractId),
-        getClient(item.clientId),
-        getEmployee(item.employeeId),
-    ]);
-    return toPlacement(item, { contract, client, employee });
-}
-
-/**
- * True when the placement starts before the contract, or the contract has an end date and the placement
- * ends after it or starts after it (a placement with no endDate of its own gets the contract's).
- */
-function isOutside(placement, contract) {
-    if (placement.startDate < contract.startDate) return true;
-    if (contract.endDate === undefined) return false;
-    return placement.startDate > contract.endDate || placement.endDate > contract.endDate;
-}
-
-function contractRange(contract) {
-    return contract.endDate === undefined
-        ? `from ${contract.startDate}, open-ended`
-        : `${contract.startDate} to ${contract.endDate}`;
-}
-
-/** Transaction item: the contract is still ACTIVE and the placement still fits inside its dates. */
-function contractCheckItem(contractId, placement) {
-    const names = { '#entityType': 'entityType', '#status': 'status', '#startDate': 'startDate', '#endDate': 'endDate' };
-    const values = { ':contract': CONTRACT, ':active': STATUS.ACTIVE, ':start': placement.startDate };
-    let endCondition = 'attribute_not_exists(#endDate)';
-    if (placement.endDate !== undefined) {
-        endCondition = '(attribute_not_exists(#endDate) OR #endDate >= :end)';
-        values[':end'] = placement.endDate;
-    }
-    return {
-        ConditionCheck: {
-            TableName: contractsTable(),
-            Key: { id: contractId },
-            ConditionExpression: `#entityType = :contract AND #status = :active AND #startDate <= :start AND ${endCondition}`,
-            ExpressionAttributeNames: names,
-            ExpressionAttributeValues: values,
-        },
-    };
-}
-
-/** Transaction item: append the placement to the employee's guard on this contract, if nobody changed it. */
-function guardUpdateItem(contractId, employeeId, placementId, guard, now) {
-    const names = {
-        '#entityType': 'entityType',
-        '#placementIds': 'placementIds',
-        '#version': 'version',
-        '#updatedAt': 'updatedAt',
-    };
-    const values = { ':guard': GUARD, ':empty': [], ':new': [placementId], ':zero': 0, ':one': 1, ':now': now };
-    // Every name and value must be used, so #id and :version are added only with the condition that uses them.
-    let condition;
-    if (guard) {
-        condition = '#entityType = :guard AND #version = :version';
-        values[':version'] = guard.version;
-    } else {
-        condition = 'attribute_not_exists(#id)';
-        names['#id'] = 'id';
-    }
-    return {
-        Update: {
-            TableName: placementsTable(),
-            Key: { id: employeeGuardId(contractId, employeeId) },
-            UpdateExpression:
-                'SET #entityType = :guard, #placementIds = list_append(if_not_exists(#placementIds, :empty), :new),' +
-                ' #version = if_not_exists(#version, :zero) + :one, #updatedAt = :now',
-            ConditionExpression: condition,
-            ExpressionAttributeNames: names,
-            ExpressionAttributeValues: values,
-        },
-    };
-}
-
-/** A transaction cancelled by a failed condition or a conflicting concurrent transaction: re-read and retry. */
-function isRetryable(err) {
-    return Array.isArray(err && err.reasons) &&
-        err.reasons.some((code) => code === 'ConditionalCheckFailed' || code === 'TransactionConflict');
-}

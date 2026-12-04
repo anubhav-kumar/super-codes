@@ -10,8 +10,8 @@
  *                     version: N, updatedAt }
  *     One per employee + contract: the ids of every placement of that employee on that contract. The
  *     overlap check reads it (consistently) instead of the eventually consistent byContract GSI, and every
- *     create writes it in the same transaction with a version condition, so two concurrent creates for the
- *     same employee + contract cannot both pass the check. It has no contractId, employeeId, clientId or
+ *     create (F-25), edit and end (F-26) writes it in the same transaction with a version condition, so two
+ *     concurrent writes for the same employee + contract cannot both pass the check. It has no contractId, employeeId, clientId or
  *     startDate attribute, so it never appears in a GSI.
  *
  * A placement is current on a date when startDate <= date and (endDate is absent or endDate >= date).

@@ -160,6 +160,30 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-26 Edit a placement. One TransactWriteItems: conditional Update of the placement, ConditionCheck on the
+  # contract, versioned Update of the employee guard item. No extra IAM (UpdateItem, ConditionCheckItem,
+  # BatchGetItem on own tables are granted above).
+  updatePlacement:
+    handler: handlers/updatePlacement.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/placements/{placementId}
+          method: put
+          cors: ${self:custom.cors}
+
+  # F-26 End a placement (same transaction as updatePlacement).
+  endPlacement:
+    handler: handlers/endPlacement.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/placements/{placementId}/end
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     ContractsTable:

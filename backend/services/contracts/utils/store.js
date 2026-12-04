@@ -98,6 +98,15 @@ async function getEmployee(id) {
     return Item && Item.entityType === EMPLOYEE ? Item : null;
 }
 
+const placementNotFound = () => errors.notFound('PLACEMENT_NOT_FOUND', 'Placement not found');
+
+/** The lowercase {placementId} path parameter. A value that is not a UUID is 404 PLACEMENT_NOT_FOUND (plan section 1.2). */
+function pathPlacementId(params) {
+    const value = params && params.placementId;
+    if (!ids.isUuid(value)) throw placementNotFound();
+    return value.toLowerCase();
+}
+
 /** The placement item with this id (consistent read), or null. */
 async function getPlacement(id) {
     const { Item } = await doc.send(
@@ -225,6 +234,8 @@ module.exports = {
     getClientsById,
     employeeNotFound,
     getEmployee,
+    placementNotFound,
+    pathPlacementId,
     getPlacement,
     getEmployeeGuard,
     getPlacementsById,
