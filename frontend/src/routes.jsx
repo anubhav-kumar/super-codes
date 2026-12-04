@@ -38,4 +38,7 @@ export const ROUTES = [
     { path: '/attendance', Page: lazy(() => import('./pages/AttendancePage.jsx')) },
     { path: '/attendance/:clientId/:month', Page: lazy(() => import('./pages/AttendanceSheetPage.jsx')) },
     // P-08
+    { path: '/invoices/new', Page: lazy(() => import('./pages/InvoiceNewPage.jsx')) },
+    { path: '/invoices', Page: lazy(() => import('./pages/InvoicesPage.jsx')) },
+    { path: '/invoices/:invoiceId', Page: lazy(() => import('./pages/InvoiceDetailsPage.jsx')) },
 ];

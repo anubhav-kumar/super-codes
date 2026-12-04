@@ -1,0 +1,287 @@
+# Invoices service: monthly client invoices calculated from attendance (routes under /invoices).
+# Owns the table invoices. Reads, by their fixed names: clients (P-04), placements and contracts (P-06),
+# employees (P-03), attendance (P-07) and agency (P-02, also the next invoice number at issue).
+# F-32 creates the service, the table (with every GSI P-08 and P-09 need) and the IAM for all of P-08;
+# later P-08 features (F-33 to F-38) add only their functions.
+service: contractor-invoicing-invoices
+
+frameworkVersion: '3'
+
+custom:
+  prefix: contractor-invoicing-${sls:stage}
+  tableArn: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/contractor-invoicing-${sls:stage}
+  # Shared CORS setting for every route (copied from services/health/serverless.yml).
+  cors:
+    origin: '*'
+    headers:
+      - Content-Type
+      - Authorization
+      - Idempotency-Key
+      - X-Amz-Date
+      - X-Api-Key
+      - X-Amz-Security-Token
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'prod'}
+  region: ${opt:region, 'ap-south-1'}
+  deploymentMethod: direct
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  apiGateway:
+    restApiId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiId}
+    restApiRootResourceId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiRootResourceId}
+  environment:
+    STAGE: ${sls:stage}
+    USERS_TABLE: ${self:custom.prefix}-users
+    SESSIONS_TABLE: ${self:custom.prefix}-sessions
+    INVOICES_TABLE: ${self:custom.prefix}-invoices
+    CLIENTS_TABLE: ${self:custom.prefix}-clients
+    PLACEMENTS_TABLE: ${self:custom.prefix}-placements
+    CONTRACTS_TABLE: ${self:custom.prefix}-contracts
+    EMPLOYEES_TABLE: ${self:custom.prefix}-employees
+    ATTENDANCE_TABLE: ${self:custom.prefix}-attendance
+    AGENCY_TABLE: ${self:custom.prefix}-agency
+    # agency.logoUrl = FILES_BASE_URL + "/" + logoKey (common/s3.fileUrl). No S3 permission: read only by browsers.
+    FILES_BASE_URL: ${cf:contractor-invoicing-storage-${sls:stage}.FilesBaseUrl}
+  iam:
+    role:
+      statements:
+        # Every service: authentication reads (common/auth).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+          Resource:
+            - ${self:custom.tableArn}-users
+            - ${self:custom.tableArn}-sessions
+        # Own table, for all of P-08: invoices and guard items (SLOT#, NUMBER#). Get / Put / Update / Delete and
+        # ConditionCheckItem also authorize the inner actions of TransactWriteItems (F-32 generate, F-37 issue,
+        # F-38 cancel and delete). Query on the indexes byMonth and byClient (F-33, F-34). BatchGetItem as listed
+        # in the backend plan.
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:BatchGetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:ConditionCheckItem
+            - dynamodb:Query
+          Resource:
+            - ${self:custom.tableArn}-invoices
+            - ${self:custom.tableArn}-invoices/index/*
+        # Clients (P-04, read only): one client (F-32, F-35, F-36, F-37), several clients (BatchGetItem),
+        # the ACTIVE clients for the month run (F-33, Query byName).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:BatchGetItem
+          Resource:
+            - ${self:custom.tableArn}-clients
+        - Effect: Allow
+          Action:
+            - dynamodb:Query
+          Resource:
+            - ${self:custom.tableArn}-clients/index/byName
+        # Placements (P-06, read only): the client's placements active in the month (Query byClient).
+        - Effect: Allow
+          Action:
+            - dynamodb:Query
+          Resource:
+            - ${self:custom.tableArn}-placements/index/byClient
+        # Contracts (P-06) for reference and weeklyOffDays; employees (P-03) for names and codes.
+        - Effect: Allow
+          Action:
+            - dynamodb:BatchGetItem
+          Resource:
+            - ${self:custom.tableArn}-contracts
+            - ${self:custom.tableArn}-employees
+        # Attendance (P-07, read only): the client's entries for the month (Query byClientMonth).
+        - Effect: Allow
+          Action:
+            - dynamodb:Query
+          Resource:
+            - ${self:custom.tableArn}-attendance/index/byClientMonth
+        # Agency profile (P-02): live details for drafts (GetItem); at issue (F-37) the next invoice number is
+        # raised with an UpdateItem inside the issue transaction.
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:UpdateItem
+          Resource:
+            - ${self:custom.tableArn}-agency
+
+package:
+  patterns:
+    - '!node_modules/**'
+    - '!tests/**'
+    - '!package-lock.json'
+
+layers:
+  common:
+    path: ../../libs/common
+    name: ${self:service}-${sls:stage}-common
+    description: contractor-invoicing common layer (common modules + vendored AWS SDK v3)
+    compatibleRuntimes:
+      - nodejs20.x
+
+functions:
+  # F-32 Generate a draft invoice for a client and month
+  generate:
+    handler: handlers/generate.handler
+    timeout: 15
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-33 Generate draft invoices for all clients for a month. 28 s: just under API Gateway's 29 s limit; the
+  # handler starts no client after 20 s (5 at a time), so the summary comes back in time.
+  generateMonth:
+    handler: handlers/generateMonth.handler
+    timeout: 28
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/generate-month
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-34 List invoices (a month, unpaged; or a client, paged newest month first). Query byMonth / byClient only.
+  list:
+    handler: handlers/list.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices
+          method: get
+          cors: ${self:custom.cors}
+
+  # F-35 View invoice details. GetItem invoices (+ agency and client for a DRAFT); IAM already granted by F-32.
+  # {invoiceId} is a sibling of the static generate-month resource: API Gateway matches the static segment
+  # first, so POST /invoices/generate-month never reaches this function.
+  get:
+    handler: handlers/get.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}
+          method: get
+          cors: ${self:custom.cors}
+
+  # F-36 Edit a draft invoice (manual lines and notes). GetItem + conditional UpdateItem on invoices (+ agency and
+  # client GetItem for the response); IAM already granted by F-32.
+  update:
+    handler: handlers/update.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}
+          method: put
+          cors: ${self:custom.cors}
+
+  # F-36 Recalculate a draft invoice: the same reads as F-32 generate (client, placements, contracts, employees,
+  # attendance), then a conditional UpdateItem on invoices; IAM already granted by F-32. 15 s like generate.
+  recalculate:
+    handler: handlers/recalculate.handler
+    timeout: 15
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}/recalculate
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-37 Issue an invoice. Consistent GetItem on invoices, agency and clients, then one TransactWriteItems:
+  # Update agency (nextInvoiceNumber, if unchanged) + Put NUMBER# guard + Update invoice (if still the DRAFT read).
+  # IAM already granted by F-32: TransactWriteItems is authorized per item by UpdateItem on agency and
+  # PutItem / UpdateItem on invoices.
+  issue:
+    handler: handlers/issue.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}/issue
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-38 Cancel an issued invoice. Consistent GetItem on invoices, then one TransactWriteItems: Update the invoice
+  # to CANCELLED (if still the ISSUED invoice read) + Delete the SLOT# guard (if it still points to this invoice).
+  # IAM already granted by F-32 (UpdateItem / DeleteItem on invoices). NUMBER# guard and agency are not touched.
+  cancel:
+    handler: handlers/cancel.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}/cancel
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-38 Delete a draft invoice. Consistent GetItem on invoices, then one TransactWriteItems: Delete the invoice
+  # (if still the DRAFT read) + Delete the SLOT# guard (if it still points to this invoice). IAM already granted
+  # by F-32 (DeleteItem on invoices).
+  remove:
+    handler: handlers/remove.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}
+          method: delete
+          cors: ${self:custom.cors}
+
+resources:
+  Resources:
+    # Created now with every GSI P-08 and P-09 need (CloudFormation adds at most one GSI per table update).
+    # Guard items (SLOT#<clientId>#<month>, NUMBER#<invoiceNumber>) never carry clientId or billingMonth,
+    # so they never appear in an index.
+    InvoicesTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-invoices
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: billingMonth
+            AttributeType: S
+          - AttributeName: createdAt
+            AttributeType: S
+          - AttributeName: clientId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          # Invoices of a billing month (F-33, F-34 with month).
+          - IndexName: byMonth
+            KeySchema:
+              - AttributeName: billingMonth
+                KeyType: HASH
+              - AttributeName: createdAt
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+          # Invoices of a client, newest month first (F-34 with clientId only).
+          - IndexName: byClient
+            KeySchema:
+              - AttributeName: clientId
+                KeyType: HASH
+              - AttributeName: billingMonth
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
