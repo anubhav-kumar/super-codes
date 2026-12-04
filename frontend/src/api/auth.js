@@ -17,3 +17,24 @@ export function getSetupStatus({ signal } = {}) {
 export function setupFirstAccount({ id, fullName, email, password }) {
     return request('/auth/setup', { method: 'POST', auth: false, body: { id, fullName, email, password } });
 }
+
+/**
+ * POST /auth/sign-in -> 200 Session ({ token, expiresAt, user }).
+ * 401 INVALID_CREDENTIALS (wrong email or password) and 401 ACCOUNT_DEACTIVATED are normal errors here.
+ */
+export function signIn({ email, password }) {
+    return request('/auth/sign-in', { method: 'POST', auth: false, body: { email, password } });
+}
+
+/**
+ * POST /auth/sign-out -> 204, always. Sends the token so the server deletes that session.
+ * Callers ignore failures: the device signs out either way.
+ */
+export function signOut({ signal } = {}) {
+    return request('/auth/sign-out', { method: 'POST', signal });
+}
+
+/** GET /auth/me -> 200 User. Checks the stored token: a 401 signs the device out (client.js). Never cached. */
+export function getCurrentUser({ signal } = {}) {
+    return request('/auth/me', { cache: 'no-store', signal });
+}
