@@ -7,12 +7,14 @@
  * listQuery: the query string of GET /invoices (F-34).
  * pathInvoiceId: the {invoiceId} path parameter of the routes on one invoice (F-35 onwards).
  * updateBody: the body of PUT /invoices/{invoiceId} (F-36).
+ * issueBody: the body of POST /invoices/{invoiceId}/issue (F-37).
  */
 
-const { validate, pageParams, uuid, month, enumOf, string, decimal, array, object } = require('common/validate');
+const { validate, pageParams, uuid, month, date, enumOf, string, decimal, array, object } = require('common/validate');
 const { decodeToken } = require('common/database');
 const { isAppError, validationFailed, notFound, conflict } = require('common/errors');
 const { isUuid } = require('common/ids');
+const { todayUtc } = require('common/dates');
 const { STATUS, MAX_MANUAL_LINES } = require('../models/invoice');
 const { manualLineAmount } = require('../utils/billing');
 
@@ -155,6 +157,30 @@ function updateBody(body) {
     return input;
 }
 
+/**
+ * POST /invoices/{invoiceId}/issue body (F-37): { issueDate: 'YYYY-MM-DD' (a real date) }.
+ * A missing, null or blank issueDate is the server's today (UTC); the frontend sends its own default (today).
+ * -> { issueDate } or 400 VALIDATION_FAILED.
+ */
+function issueBody(body) {
+    const input = validate(body, { issueDate: date({ optional: true }) });
+    return { issueDate: input.issueDate || todayUtc() };
+}
+
+/** 409 for an issue of an invoice without calculated and manual lines (F-37). */
+const invoiceEmpty = () => conflict('INVOICE_EMPTY', 'This invoice has no lines to issue');
+
+/** 409 for an issue before the agency profile was saved (F-37). */
+const agencyProfileMissing = () =>
+    conflict('AGENCY_PROFILE_MISSING', 'Save the agency profile before issuing invoices');
+
+/** 409 when the agency's next invoice number was already issued (F-37), e.g. after it was set back in F-06. */
+const invoiceNumberTaken = (invoiceNumber) =>
+    conflict(
+        'INVOICE_NUMBER_TAKEN',
+        `Invoice number ${invoiceNumber} is already used. Raise the next invoice number in the agency profile`
+    );
+
 module.exports = {
     generateBody,
     generateMonthBody,
@@ -163,4 +189,8 @@ module.exports = {
     invoiceNotDraft,
     pathInvoiceId,
     updateBody,
+    issueBody,
+    invoiceEmpty,
+    agencyProfileMissing,
+    invoiceNumberTaken,
 };

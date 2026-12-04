@@ -76,12 +76,37 @@ async function getActiveClients() {
     return items.filter((item) => item.entityType === CLIENT && item.status === CLIENT_ACTIVE);
 }
 
-/** The agency profile item, or null when nothing has been stored yet. */
-async function getAgencyProfile() {
+/**
+ * The agency profile item, or null when nothing has been stored yet.
+ * consistent: a strongly consistent read (F-37 issue: the next invoice number and the details copied at issue).
+ */
+async function getAgencyProfile({ consistent = false } = {}) {
     const { Item } = await doc.send(
-        new commands.GetCommand({ TableName: table('AGENCY_TABLE'), Key: { id: AGENCY_PROFILE_ID } })
+        new commands.GetCommand({
+            TableName: table('AGENCY_TABLE'),
+            Key: { id: AGENCY_PROFILE_ID },
+            ...(consistent ? { ConsistentRead: true } : {}),
+        })
     );
     return Item || null;
+}
+
+/**
+ * TransactWriteItems Update of the agency's next invoice number (F-37): n -> n + 1, only while it is still n
+ * (the value the issue read). The agency service owns the table; this is the only attribute invoices writes
+ * there, with updatedAt (backend plan 3.3).
+ */
+function agencyNextNumberUpdate(readNumber, now) {
+    return {
+        Update: {
+            TableName: table('AGENCY_TABLE'),
+            Key: { id: AGENCY_PROFILE_ID },
+            UpdateExpression: 'SET #next = :next, #updatedAt = :now',
+            ConditionExpression: '#next = :read',
+            ExpressionAttributeNames: { '#next': 'nextInvoiceNumber', '#updatedAt': 'updatedAt' },
+            ExpressionAttributeValues: { ':read': readNumber, ':next': readNumber + 1, ':now': now },
+        },
+    };
 }
 
 /**
@@ -158,6 +183,7 @@ module.exports = {
     getClient,
     getActiveClients,
     getAgencyProfile,
+    agencyNextNumberUpdate,
     getClientPlacementsInRange,
     getContractsById,
     getEmployeesById,

@@ -13,7 +13,8 @@
  *     Exists while a non-cancelled invoice exists for that client and month. Written in the same
  *     TransactWriteItems as the new draft (attribute_not_exists(id)), so two concurrent generates for one
  *     client and month cannot both create a draft. Deleted on cancel and on draft delete (F-38).
- *   Number guard: { id: 'NUMBER#<invoiceNumber>', entityType: 'GUARD', invoiceId } (F-37), kept forever.
+ *   Number guard: { id: 'NUMBER#<invoiceNumber>', entityType: 'GUARD', invoiceId, createdAt } (F-37), kept
+ *     forever, so a number is never issued twice (also after the agency sets its next number back).
  *   Guard items never carry clientId or billingMonth, so they never appear in an index.
  *
  * Optional attributes that are not set are absent from the item, never NULL; responses return null.
@@ -84,7 +85,27 @@ function slotItem(invoice) {
     };
 }
 
+/** The number guard item of an issued invoice (F-37): written with attribute_not_exists(id), kept forever. */
+function numberGuardItem(invoiceNumber, invoiceId, now) {
+    return { id: numberGuardId(invoiceNumber), entityType: GUARD, invoiceId, createdAt: now };
+}
+
 const orNull = (value) => (value === undefined || value === null ? null : value);
+
+/** A copy of a details object without its null fields (stored absent, never NULL); nested objects likewise. */
+function withoutNulls(obj) {
+    const out = {};
+    for (const [key, value] of Object.entries(obj)) {
+        if (value === null || value === undefined) continue;
+        if (typeof value === 'object' && !Array.isArray(value)) {
+            const inner = withoutNulls(value);
+            if (Object.keys(inner).length > 0) out[key] = inner;
+        } else {
+            out[key] = value;
+        }
+    }
+    return out;
+}
 
 /**
  * Agency details of an invoice, from the agency profile item (live, for drafts) or from agencySnapshot
@@ -128,6 +149,14 @@ function clientDetails(src) {
         taxRegistrationNumber: orNull(it.taxRegistrationNumber),
         paymentTermsDays: orNull(it.paymentTermsDays),
     };
+}
+
+/**
+ * The copies stored at issue (F-37): agencySnapshot / clientSnapshot in the agencyDetails / clientDetails shapes
+ * (logoKey kept, logoUrl derived on read), null fields left out. Read back through agencyDetails / clientDetails.
+ */
+function issueSnapshots(agency, client) {
+    return { agencySnapshot: withoutNulls(agencyDetails(agency)), clientSnapshot: withoutNulls(clientDetails(client)) };
 }
 
 /**
@@ -254,8 +283,10 @@ module.exports = {
     numberGuardId,
     newDraftItem,
     slotItem,
+    numberGuardItem,
     agencyDetails,
     clientDetails,
+    issueSnapshots,
     toInvoice,
     SUMMARY_FIELDS,
     toInvoiceSummary,

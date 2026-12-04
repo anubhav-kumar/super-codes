@@ -202,6 +202,20 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-37 Issue an invoice. Consistent GetItem on invoices, agency and clients, then one TransactWriteItems:
+  # Update agency (nextInvoiceNumber, if unchanged) + Put NUMBER# guard + Update invoice (if still the DRAFT read).
+  # IAM already granted by F-32: TransactWriteItems is authorized per item by UpdateItem on agency and
+  # PutItem / UpdateItem on invoices.
+  issue:
+    handler: handlers/issue.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: invoices/{invoiceId}/issue
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     # Created now with every GSI P-08 and P-09 need (CloudFormation adds at most one GSI per table update).
