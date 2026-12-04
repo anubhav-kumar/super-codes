@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config.js';
 import { ApiError, request, requestAllPages } from './client.js';
 
 /** Invoices (API contract P-08, service invoices: /invoices). Every call sends the token. */
@@ -180,6 +181,56 @@ export function updateInvoiceNotes(invoiceId, notes) {
  */
 export function issueInvoice(invoiceId, issueDate) {
     return request(`/invoices/${encodeURIComponent(invoiceId)}/issue`, { method: 'POST', body: { issueDate } });
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * F-38 Cancel an issued invoice or delete a draft. Online only (no outbox).
+ * ------------------------------------------------------------------------------------------------------------- */
+
+/** Longest cancel reason (API contract F-38: 1-500 characters, trimmed by the server). */
+export const CANCEL_REASON_MAX = 500;
+
+/**
+ * POST /invoices/{invoiceId}/cancel with { reason: string, 1-500 characters after trim } (F-38, backend 5bafa1f1c).
+ *   200 Invoice: status CANCELLED, cancelReason, cancelledAt (= updatedAt). Number, dates, lines, totals and the
+ *       copied details are unchanged; the number is never used again. cancelledBy is stored but not returned.
+ *   400 VALIDATION_FAILED, details [{ field: 'reason', message: 'is required' | 'must be a string'
+ *       | 'must be at most 500 characters' }].
+ *   404 INVOICE_NOT_FOUND.
+ *   409 INVOICE_NOT_ISSUED: a DRAFT ("Only an issued invoice can be cancelled. Delete a draft instead"), or already
+ *       cancelled ("This invoice is already cancelled", also the answer to a retry after a lost success).
+ * Afterwards POST /invoices creates a new draft for the same client and month (F-32).
+ */
+export function cancelInvoice(invoiceId, reason) {
+    return request(`/invoices/${encodeURIComponent(invoiceId)}/cancel`, { method: 'POST', body: { reason } });
+}
+
+/**
+ * DELETE /invoices/{invoiceId}, no body (F-38, backend 5bafa1f1c): removes a DRAFT.
+ *   204, empty body.
+ *   404 INVOICE_NOT_FOUND, also on a retry after a successful delete: the caller treats it as "already gone".
+ *   409 INVOICE_NOT_DRAFT for an ISSUED or CANCELLED invoice ("Only a draft can be deleted. Cancel an issued invoice
+ *       instead"): issued and cancelled invoices are never deleted.
+ * Afterwards GET /invoices/{invoiceId} answers 404, and POST /invoices creates a new draft for the same client and
+ * month (F-32).
+ */
+export function deleteDraft(invoiceId) {
+    return request(`/invoices/${encodeURIComponent(invoiceId)}`, { method: 'DELETE' });
+}
+
+/**
+ * Drops the service worker's cached copy of GET /invoices/{invoiceId} (the `api-get` runtime cache), so a deleted
+ * draft no longer opens offline. The API now answers 404 for it, which the cache never stores, so without this the
+ * old copy would stay. Cache Storage only, no network. Failures are ignored.
+ */
+export async function forgetCachedInvoice(invoiceId) {
+    try {
+        if (!invoiceId || typeof caches === 'undefined' || !API_BASE_URL) return;
+        const cache = await caches.open('api-get');
+        await cache.delete(`${API_BASE_URL}/invoices/${encodeURIComponent(invoiceId)}`, { ignoreVary: true });
+    } catch {
+        // Cache Storage unavailable: nothing to drop.
+    }
 }
 
 /**

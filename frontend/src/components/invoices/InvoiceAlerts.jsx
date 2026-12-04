@@ -1,7 +1,9 @@
-import { CalendarCheck } from 'lucide-react';
+import { CalendarCheck, FilePlus2 } from 'lucide-react';
 import { formatDays } from '../../utils/billing.js';
+import { formatDateTime } from '../../utils/format.js';
 import Alert from '../ui/Alert.jsx';
 import Button from '../ui/Button.jsx';
+import { clientMonth, newDraftPath } from './cancel.js';
 import { INVOICE_STATUS } from './invoiceStatus.js';
 
 /** "Priya Nair (3), John Tan (1)" from the UNMARKED_DAYS warnings. Also used by GenerateDraftsResult (F-33). */
@@ -12,7 +14,9 @@ export function unmarkedNames(warnings) {
 /**
  * Alerts at the top of the invoice details:
  *   - a draft with Unmarked working days names the employees, with "Open attendance" for the client and month;
- *   - a cancelled invoice shows its reason.
+ *   - a cancelled invoice (F-38) shows its reason, when it was cancelled, that it keeps its number, and
+ *     "Generate new draft", which opens the F-32 "New invoice" form for the same client and month (that form opens
+ *     the existing invoice instead if someone already generated one).
  * Warnings come from the server (as of calculatedAt); the device does not compute them.
  */
 export default function InvoiceAlerts({ invoice }) {
@@ -43,11 +47,30 @@ export default function InvoiceAlerts({ invoice }) {
                     {unmarkedNames(warnings)}. Mark attendance, then recalculate.
                 </Alert>
             )}
-            {cancelled && (
-                <Alert tone="info" title="Cancelled">
-                    {invoice.cancelReason || 'No reason given.'}
-                </Alert>
-            )}
+            {cancelled && <CancelledAlert invoice={invoice} />}
         </div>
+    );
+}
+
+function CancelledAlert({ invoice }) {
+    const when = formatDateTime(invoice.cancelledAt, { seconds: false });
+    const target = clientMonth(invoice);
+    return (
+        <Alert
+            tone="info"
+            title="Cancelled"
+            action={
+                <Button size="sm" variant="secondary" icon={FilePlus2} to={newDraftPath(invoice)}>
+                    Generate new draft
+                </Button>
+            }
+        >
+            <p className="break-words whitespace-pre-line text-ink">{invoice.cancelReason || 'No reason given.'}</p>
+            <p className="mt-1">
+                {when ? `Cancelled ${when}. ` : ''}
+                {invoice.invoiceNumber ? `It keeps the number ${invoice.invoiceNumber}, which is never used again. ` : ''}
+                {target ? `You can generate a new draft for ${target}.` : 'You can generate a new draft for this client and month.'}
+            </p>
+        </Alert>
     );
 }

@@ -6,6 +6,7 @@ import ClientSelect from '../components/clients/ClientSelect.jsx';
 import MonthPicker from '../components/form/MonthPicker.jsx';
 import SegmentedControl from '../components/form/SegmentedControl.jsx';
 import GenerateDraftsResult from '../components/invoices/GenerateDraftsResult.jsx';
+import { withInvoiceChanges, withResultChanges } from '../components/invoices/invoiceChanges.js';
 import InvoiceListItem from '../components/invoices/InvoiceListItem.jsx';
 import { sortedMonthInvoices, totalsByCurrency } from '../components/invoices/invoiceList.js';
 import { INVOICE_STATUS } from '../components/invoices/invoiceStatus.js';
@@ -69,11 +70,12 @@ export default function InvoicesPage() {
     const clientId = params.get('clientId') || '';
 
     const resource = useResource(({ signal }) => listInvoices({ month, signal }), [month]);
-    const invoices = useMemo(() => sortedMonthInvoices(resource.data), [resource.data]);
+    // F-38: drafts deleted and invoices cancelled on this device show as such even before the list index catches up.
+    const invoices = useMemo(() => sortedMonthInvoices(withInvoiceChanges(resource.data)), [resource.data]);
 
     const [confirming, setConfirming] = useState(false);
     const generate = useMutation((billingMonth) => generateDrafts(billingMonth));
-    const result = (location.state && location.state.generateDraftsResult) || null;
+    const result = withResultChanges((location.state && location.state.generateDraftsResult) || null);
 
     function keepState(state) {
         navigate({ pathname: location.pathname, search: location.search }, { replace: true, state });

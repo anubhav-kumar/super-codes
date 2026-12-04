@@ -1,10 +1,12 @@
 import { Pencil, Plus, Settings } from 'lucide-react';
 import { useState } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
-import { MANUAL_LINES_MAX, getInvoice, refreshInvoiceLists } from '../api/invoices.js';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { MANUAL_LINES_MAX, forgetCachedInvoice, getInvoice, refreshInvoiceLists } from '../api/invoices.js';
+import { CANCEL_OFFLINE_HINT } from '../components/invoices/cancel.js';
 import { EDIT_OFFLINE_HINT, staleWriteMessage } from '../components/invoices/draftEdit.js';
 import InvoiceActions from '../components/invoices/InvoiceActions.jsx';
 import InvoiceAlerts from '../components/invoices/InvoiceAlerts.jsx';
+import { rememberDeletedInvoice } from '../components/invoices/invoiceChanges.js';
 import InvoiceInfoCard from '../components/invoices/InvoiceInfoCard.jsx';
 import InvoiceLines from '../components/invoices/InvoiceLines.jsx';
 import InvoiceNotes from '../components/invoices/InvoiceNotes.jsx';
@@ -69,6 +71,18 @@ function Title({ invoice }) {
  * toast "Invoice INV-1042 issued", reload, lists refreshed. 409 INVOICE_NOT_DRAFT / INVOICE_EMPTY and 404 use the
  * same "Not saved" Alert and reload, with wording for issuing.
  *
+ * F-38 (online only; offline or on a cached copy the actions are disabled and the screen says "Connect to the
+ * internet to …"):
+ *   - DRAFT: "More actions" → "Delete draft" (danger confirm). On 204, or 404 (already gone): the draft is dropped
+ *     from the lists shown this session (invoiceChanges.js) and from the service worker cache, the lists are
+ *     reloaded, toast "Draft deleted", and the page goes back to where the user came from (or the Invoices list
+ *     for its month when this was the first page). 409 INVOICE_NOT_DRAFT: "Not saved" Alert and reload.
+ *   - ISSUED: "Cancel invoice" (CancelDialog, required reason). The returned Invoice shows at once (Cancelled badge,
+ *     the "Cancelled" Alert with the reason, the date and "Generate new draft"), toast, reload, lists refreshed.
+ *     404 / 409 INVOICE_NOT_ISSUED: "Not saved" Alert and reload.
+ *   - CANCELLED: the "Cancelled" Alert's "Generate new draft" opens the F-32 form for the same client and month.
+ * Any 404 on a write also drops the invoice from the lists and the cache, as a delete does.
+ *
  * States through useResource + ResourceView: skeleton while loading; read offline from the service worker cache
  * (a stable GET URL) with the stale-data notice; never opened and offline: UnavailableOffline; 404: "Invoice not
  * found" with a way back to the list; other errors: an Alert with Retry.
@@ -79,6 +93,7 @@ function Title({ invoice }) {
 export default function InvoiceDetailsPage() {
     const { invoiceId } = useParams();
     const location = useLocation();
+    const navigate = useNavigate();
     const toast = useToast();
     const { online } = useOnlineStatus();
     const loaded = useResource(({ signal }) => getInvoice(invoiceId, { signal }), [invoiceId]);
@@ -105,7 +120,8 @@ export default function InvoiceDetailsPage() {
     }
     const invoice = resource.status === 'loaded' ? resource.data : null;
     const draft = Boolean(invoice && invoice.status === INVOICE_STATUS.DRAFT);
-    const editable = draft && online && !resource.fromCache;
+    const writable = Boolean(invoice) && online && !resource.fromCache;
+    const editable = draft && writable;
 
     function handleChanged(next, message) {
         setSheet(null);
@@ -116,9 +132,27 @@ export default function InvoiceDetailsPage() {
         refreshInvoiceLists(next || invoice || {});
     }
 
+    // Drops a deleted invoice from the lists shown this session and from the service worker cache.
+    function forget(gone) {
+        rememberDeletedInvoice(gone.id || invoiceId);
+        forgetCachedInvoice(gone.id || invoiceId);
+    }
+
+    // F-38: the draft is gone (204, or 404 on DELETE). Leave the page: back to where the user came from, or to the
+    // month's Invoices list when this page was opened first.
+    function handleDeleted(gone) {
+        const deleted = gone || invoice || {};
+        forget(deleted);
+        refreshInvoiceLists(deleted);
+        toast.show('Draft deleted');
+        if (window.history.state && window.history.state.idx > 0) navigate(-1);
+        else navigate(deleted.billingMonth ? `/invoices?month=${deleted.billingMonth}` : '/invoices', { replace: true });
+    }
+
     function handleStale(error, override) {
         setSheet(null);
         setWritten(null);
+        if (error && error.status === 404) forget(invoice || {});
         setNotice(override || { message: staleWriteMessage(error), gone: Boolean(error && error.status === 404) });
         loaded.reload();
         refreshInvoiceLists(invoice || {});
@@ -132,7 +166,14 @@ export default function InvoiceDetailsPage() {
                 backTo="/invoices"
                 actions={
                     invoice ? (
-                        <InvoiceActions invoice={invoice} editable={editable} onChanged={handleChanged} onStale={handleStale} />
+                        <InvoiceActions
+                            invoice={invoice}
+                            editable={editable}
+                            writable={writable}
+                            onChanged={handleChanged}
+                            onDeleted={handleDeleted}
+                            onStale={handleStale}
+                        />
                     ) : null
                 }
             />
@@ -153,6 +194,7 @@ export default function InvoiceDetailsPage() {
                         <InvoiceDetails
                             invoice={data}
                             editable={editable}
+                            writable={writable}
                             notice={notice}
                             onDismissNotice={() => setNotice(null)}
                             onAddLine={() => setSheet({ type: 'line', line: null })}
@@ -178,8 +220,9 @@ export default function InvoiceDetailsPage() {
     );
 }
 
-function InvoiceDetails({ invoice, editable, notice, onDismissNotice, onAddLine, onEditLine, onEditNotes }) {
+function InvoiceDetails({ invoice, editable, writable, notice, onDismissNotice, onAddLine, onEditLine, onEditNotes }) {
     const draft = invoice.status === INVOICE_STATUS.DRAFT;
+    const issued = invoice.status === INVOICE_STATUS.ISSUED;
     const manualCount = Array.isArray(invoice.manualLines) ? invoice.manualLines.length : 0;
     const atMax = manualCount >= MANUAL_LINES_MAX;
     const blocker = issueBlocker(invoice);
@@ -210,6 +253,7 @@ function InvoiceDetails({ invoice, editable, notice, onDismissNotice, onAddLine,
             )}
 
             {draft && !editable && <p className="text-sm text-ink-muted">{EDIT_OFFLINE_HINT}</p>}
+            {issued && !writable && <p className="text-sm text-ink-muted">{CANCEL_OFFLINE_HINT}</p>}
 
             {blocker === 'empty' && <p className="text-sm text-ink-muted">{ISSUE_EMPTY_HINT}</p>}
             {blocker === 'agency' && (

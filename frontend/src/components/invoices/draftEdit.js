@@ -4,7 +4,7 @@ import { clientTaxLabel } from '../clients/clientList.js';
 
 /** F-36 draft editing: shared texts, the "someone changed it" errors, and the Recalculate change summary. */
 
-export const EDIT_OFFLINE_HINT = 'Connect to the internet to edit or issue this draft.';
+export const EDIT_OFFLINE_HINT = 'Connect to the internet to edit, issue or delete this draft.';
 
 /**
  * True for a write answered with "the invoice is not what you saw any more": 409 INVOICE_NOT_DRAFT (issued or

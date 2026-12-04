@@ -8,6 +8,7 @@ import Alert from '../ui/Alert.jsx';
 import Button from '../ui/Button.jsx';
 import Card from '../ui/Card.jsx';
 import Skeleton from '../ui/Skeleton.jsx';
+import { withInvoiceChanges } from './invoiceChanges.js';
 import InvoiceListItem from './InvoiceListItem.jsx';
 import { sortedClientInvoices } from './invoiceList.js';
 
@@ -24,7 +25,8 @@ export default function ClientInvoicesSection({ client }) {
     const resource = useResource(({ signal }) => listClientInvoices(clientId, { signal }), [clientId], {
         enabled: Boolean(clientId),
     });
-    const invoices = useMemo(() => sortedClientInvoices(resource.data), [resource.data]);
+    // F-38: drafts deleted and invoices cancelled on this device show as such even before the list index catches up.
+    const invoices = useMemo(() => sortedClientInvoices(withInvoiceChanges(resource.data)), [resource.data]);
 
     return (
         <Card
