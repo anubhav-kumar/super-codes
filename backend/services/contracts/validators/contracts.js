@@ -4,8 +4,8 @@
  * Request rules shared by the contracts handlers.
  * contractFields: the editable fields, for POST /contracts (F-21) and PUT /contracts/{contractId} (F-24).
  * newContract: contractFields plus the client-generated id and the clientId (F-21).
- * validateContract(body, schema): validate() plus the cross-field rule endDate >= startDate, reported
- * in the same VALIDATION_FAILED as every other failing field.
+ * validateDateRange(body, schema) (alias validateContract): validate() plus the cross-field rule
+ * endDate >= startDate, reported in the same VALIDATION_FAILED as every other failing field.
  * listQuery(query): the query string of GET /contracts (F-22).
  */
 
@@ -32,8 +32,11 @@ const newContract = {
 
 const trimmedDate = (value) => (typeof value === 'string' && isValidDate(value.trim()) ? value.trim() : null);
 
-/** validate(body, schema), also rejecting an endDate before startDate. Lists every failing field at once. */
-function validateContract(body, schema) {
+/**
+ * validate(body, schema), also rejecting an endDate before startDate. Lists every failing field at once.
+ * Used for contracts (F-21, F-24) and placements (F-25, validators/placements.js).
+ */
+function validateDateRange(body, schema) {
     let problems = [];
     let input;
     try {
@@ -105,4 +108,6 @@ function isListKey(key, clientId) {
     return names === 'id,listPk,startDate' && key.listPk === LIST_PK;
 }
 
-module.exports = { contractFields, newContract, validateContract, listQuery };
+const validateContract = validateDateRange;
+
+module.exports = { contractFields, newContract, validateDateRange, validateContract, listQuery };

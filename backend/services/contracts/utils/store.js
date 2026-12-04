@@ -8,11 +8,12 @@
 const { errors, ids } = require('common');
 const { doc, commands, batchGetAll, queryAll } = require('common/database');
 const { CONTRACT, contractsTable, toContract } = require('../models/contract');
-const { PLACEMENT, BY_CONTRACT_INDEX, placementsTable, toPlacement } = require('../models/placement');
+const { PLACEMENT, GUARD, BY_CONTRACT_INDEX, placementsTable, employeeGuardId, toPlacement } = require('../models/placement');
 
 const CLIENT = 'CLIENT';
 const CLIENT_STATUS = { ACTIVE: 'ACTIVE', ARCHIVED: 'ARCHIVED' };
 const EMPLOYEE = 'EMPLOYEE';
+const EMPLOYEE_STATUS = { ACTIVE: 'ACTIVE', INACTIVE: 'INACTIVE' };
 
 function clientsTable() {
     return process.env.CLIENTS_TABLE;
@@ -85,6 +86,47 @@ async function getClientsById(clientIds) {
         }
     );
     return new Map(items.filter((item) => item.entityType === CLIENT).map((item) => [item.id, item]));
+}
+
+const employeeNotFound = () => errors.notFound('EMPLOYEE_NOT_FOUND', 'Employee not found');
+
+/** The employee item with this id (consistent read), or null. */
+async function getEmployee(id) {
+    const { Item } = await doc.send(
+        new commands.GetCommand({ TableName: employeesTable(), Key: { id }, ConsistentRead: true })
+    );
+    return Item && Item.entityType === EMPLOYEE ? Item : null;
+}
+
+/** The placement item with this id (consistent read), or null. */
+async function getPlacement(id) {
+    const { Item } = await doc.send(
+        new commands.GetCommand({ TableName: placementsTable(), Key: { id }, ConsistentRead: true })
+    );
+    return Item && Item.entityType === PLACEMENT ? Item : null;
+}
+
+/** The guard item of an employee on a contract (consistent read; models/placement.js), or null. */
+async function getEmployeeGuard(contractId, employeeId) {
+    const { Item } = await doc.send(
+        new commands.GetCommand({
+            TableName: placementsTable(),
+            Key: { id: employeeGuardId(contractId, employeeId) },
+            ConsistentRead: true,
+        })
+    );
+    return Item && Item.entityType === GUARD ? Item : null;
+}
+
+/** The placement items with these ids (consistent BatchGetItem, UnprocessedKeys retried), in no particular order. */
+async function getPlacementsById(placementIds) {
+    if (placementIds.length === 0) return [];
+    const items = await batchGetAll(
+        placementsTable(),
+        [...new Set(placementIds)].map((id) => ({ id })),
+        { ConsistentRead: true }
+    );
+    return items.filter((item) => item.entityType === PLACEMENT);
 }
 
 /**
@@ -169,6 +211,7 @@ async function countCurrentPlacements(contractId, today) {
 }
 
 module.exports = {
+    EMPLOYEE_STATUS,
     clientsTable,
     employeesTable,
     clientNotFound,
@@ -180,6 +223,11 @@ module.exports = {
     getClient,
     requireActiveClient,
     getClientsById,
+    employeeNotFound,
+    getEmployee,
+    getPlacement,
+    getEmployeeGuard,
+    getPlacementsById,
     getEmployeesById,
     getContractPlacements,
     contractDetails,

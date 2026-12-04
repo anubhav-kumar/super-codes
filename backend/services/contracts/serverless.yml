@@ -147,6 +147,19 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-25 Onboard an employee onto a contract. One TransactWriteItems: Put placement, ConditionCheck contract,
+  # Update the employee guard item (placements table). No extra IAM: PutItem, UpdateItem, ConditionCheckItem
+  # and BatchGetItem on own tables are granted above.
+  createPlacement:
+    handler: handlers/createPlacement.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: contracts/{contractId}/placements
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     ContractsTable:
