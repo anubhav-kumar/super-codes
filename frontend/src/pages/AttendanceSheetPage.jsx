@@ -1,9 +1,10 @@
-import { CalendarCheck, CalendarX2, EllipsisVertical, RotateCw } from 'lucide-react';
+import { CalendarCheck, CalendarDays, CalendarX2, EllipsisVertical, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import BulkPresentSheet from '../components/attendance/BulkPresentSheet.jsx';
 import CellSheet from '../components/attendance/CellSheet.jsx';
 import DayView from '../components/attendance/DayView.jsx';
+import HolidaySheet from '../components/attendance/HolidaySheet.jsx';
 import MonthGrid from '../components/attendance/MonthGrid.jsx';
 import SheetMenu from '../components/attendance/SheetMenu.jsx';
 import SyncLine from '../components/attendance/SyncLine.jsx';
@@ -27,6 +28,7 @@ import {
     markRotateHintSeen,
     rotateHintSeen,
     setRecentClientId,
+    weekdayShort,
 } from '../utils/attendance.js';
 import { currentMonth, monthDays, todayIso } from '../utils/format.js';
 
@@ -48,6 +50,17 @@ function fillSyncedMessage({ written, skipped }) {
     const head = `${plural(written, 'day', 'days')} marked Present.`;
     const unusual = skipped.OUTSIDE_PLACEMENT || skipped.PLACEMENT_NOT_FOUND;
     return { message: parts.length ? `${head} Left as they were: ${parts.join(', ')}.` : head, tone: unusual ? 'info' : 'success' };
+}
+
+/** The toast after a "Mark as holiday for all" request synced (F-30). Skipped placements were not marked. */
+function holidaySyncedMessage({ date, written, skipped }) {
+    const on = date ? ` on ${date}` : '';
+    if (written === null) return { message: `Holiday marked${on}.`, tone: 'success' };
+    const parts = [];
+    if (skipped.OUTSIDE_PLACEMENT) parts.push(`${skipped.OUTSIDE_PLACEMENT} outside the placement dates`);
+    if (skipped.PLACEMENT_NOT_FOUND) parts.push(`${skipped.PLACEMENT_NOT_FOUND} for a removed placement`);
+    const head = `Holiday marked for ${plural(written, 'employee', 'employees')}${on}.`;
+    return parts.length ? { message: `${head} Not marked: ${parts.join(', ')}.`, tone: 'info' } : { message: head, tone: 'success' };
 }
 
 const isLargeScreen = () =>
@@ -77,8 +90,10 @@ function SheetSkeleton() {
  * syncs; the last loaded sheet is read from the service worker cache offline.
  * Phones open in Day view (one row per placement, seven status chips); lg opens in Month view (sticky-name grid).
  * F-29: the sheet menu (⋯) and the grid row menu open "Mark remaining as Present" (BulkPresentSheet), which goes
- * through the outbox like single-day marking. F-30 adds its action to `menuActions` in this page.
- * Room is left for F-30 (holiday for all) and F-31 (Summary view, Unmarked warning).
+ * through the outbox like single-day marking.
+ * F-30: "Mark as holiday for all" in the sheet menu (date defaults to the Day view's date) and in the Month view day
+ * header menu opens HolidaySheet: one OVERWRITE batch through the outbox, with a confirm when it replaces a status.
+ * Room is left for F-31 (Summary view, Unmarked warning).
  */
 export default function AttendanceSheetPage() {
     const { clientId, month: monthParam } = useParams();
@@ -89,18 +104,15 @@ export default function AttendanceSheetPage() {
     const validMonth = isMonth(monthParam);
     const month = validMonth ? monthParam : currentMonth();
 
-    const onFillSynced = useCallback(
+    const onBatchSynced = useCallback(
         (report) => {
-            const { message, tone } = fillSyncedMessage(report);
+            const { message, tone } = report.op === 'holiday' ? holidaySyncedMessage(report) : fillSyncedMessage(report);
             toast.show(message, { tone, duration: 5000 });
         },
         [toast]
     );
-    const { resource, sheet, cells, pendingCount, failed, mark, fillPresent, retry, discard } = useAttendanceSheet(
-        clientId,
-        month,
-        { enabled: validMonth, onFillSynced }
-    );
+    const { resource, sheet, cells, pendingCount, failed, mark, fillPresent, markHoliday, retry, discard } =
+        useAttendanceSheet(clientId, month, { enabled: validMonth, onBatchSynced });
 
     const [large] = useState(isLargeScreen);
     const view = VIEWS.some((v) => v.value === params.get('view')) ? params.get('view') : large ? 'month' : 'day';
@@ -109,8 +121,10 @@ export default function AttendanceSheetPage() {
     const date = days.includes(params.get('date')) ? params.get('date') : days.includes(today) ? today : days[0];
 
     const [target, setTarget] = useState(null);
-    const [menu, setMenu] = useState(null); // null, or { placement } (row menu) / { placement: null } (sheet menu)
+    // null, or { placement } (row menu) / { day } (day header menu) / {} (sheet menu)
+    const [menu, setMenu] = useState(null);
     const [bulkScope, setBulkScope] = useState(null); // null (closed), 'all' or a placementId
+    const [holidayDate, setHolidayDate] = useState(null); // null (closed) or the day to start with
     const [showRotate] = useState(() => !large && !rotateHintSeen());
     const [rotateDismissed, setRotateDismissed] = useState(false);
     const rotateVisible = showRotate && !rotateDismissed && view === 'month';
@@ -126,6 +140,7 @@ export default function AttendanceSheetPage() {
         setTarget(null);
         setMenu(null);
         setBulkScope(null);
+        setHolidayDate(null);
     }, [clientId, month]);
 
     const setParam = (key, value) =>
@@ -169,6 +184,7 @@ export default function AttendanceSheetPage() {
         if (isInPlacement(placement, day)) setTarget({ placement, date: day });
     }, []);
     const onRowMenu = useCallback((placement) => setMenu({ placement }), []);
+    const onDayMenu = useCallback((day) => setMenu({ day }), []);
 
     const applyFill = useCallback(
         async (fillCells) => {
@@ -183,6 +199,24 @@ export default function AttendanceSheetPage() {
         [fillPresent, online, toast]
     );
 
+    const applyHoliday = useCallback(
+        async (holiday) => {
+            try {
+                const n = await markHoliday(holiday);
+                setHolidayDate(null);
+                if (!online) {
+                    toast.show(
+                        `Holiday on ${holiday.date} marked for ${plural(n, 'employee', 'employees')} on this device. It syncs when you are back online.`,
+                        { tone: 'info' }
+                    );
+                }
+            } catch {
+                toast.show('Could not keep the change on this device. Try again.', { tone: 'danger' });
+            }
+        },
+        [markHoliday, online, toast]
+    );
+
     if (!validMonth) {
         return <Navigate to={`/attendance/${encodeURIComponent(clientId)}/${currentMonth()}`} replace />;
     }
@@ -191,27 +225,45 @@ export default function AttendanceSheetPage() {
     const title = (sheet && sheet.clientName) || 'Attendance';
     const canAct = resource.status === 'loaded' && placements.length > 0;
     const menuPlacement = menu && menu.placement;
+    const menuDay = menu && menu.day;
 
-    // The sheet menu (⋯) and the grid row menu. F-30 adds "Mark holiday for all" to the sheet menu here.
-    const menuActions = menuPlacement
-        ? [
-              {
-                  key: 'fill-present',
-                  icon: CalendarCheck,
-                  label: `Mark remaining as Present for ${menuPlacement.employeeName || 'Unknown employee'}`,
-                  description: 'Fill their Unmarked working days up to a day you choose.',
-                  onSelect: () => setBulkScope(menuPlacement.placementId),
-              },
-          ]
-        : [
-              {
-                  key: 'fill-present',
-                  icon: CalendarCheck,
-                  label: 'Mark remaining as Present',
-                  description: 'Fill Unmarked working days up to a day you choose, for everyone or one employee.',
-                  onSelect: () => setBulkScope('all'),
-              },
-          ];
+    const holidayAction = (day, label) => ({
+        key: 'holiday',
+        icon: CalendarDays,
+        label,
+        description: 'Every employee on a placement that day gets Holiday. You confirm first if anyone has another status.',
+        onSelect: () => setHolidayDate(day),
+    });
+
+    // The sheet menu (⋯), the grid row menu (F-29) and the grid day header menu (F-30).
+    let menuTitle = 'Sheet actions';
+    let menuActions;
+    if (menuDay) {
+        menuTitle = `${menuDay} (${weekdayShort(menuDay)})`;
+        menuActions = [holidayAction(menuDay, `Mark as holiday for all on ${menuDay}`)];
+    } else if (menuPlacement) {
+        menuTitle = menuPlacement.employeeName || 'Unknown employee';
+        menuActions = [
+            {
+                key: 'fill-present',
+                icon: CalendarCheck,
+                label: `Mark remaining as Present for ${menuPlacement.employeeName || 'Unknown employee'}`,
+                description: 'Fill their Unmarked working days up to a day you choose.',
+                onSelect: () => setBulkScope(menuPlacement.placementId),
+            },
+        ];
+    } else {
+        menuActions = [
+            {
+                key: 'fill-present',
+                icon: CalendarCheck,
+                label: 'Mark remaining as Present',
+                description: 'Fill Unmarked working days up to a day you choose, for everyone or one employee.',
+                onSelect: () => setBulkScope('all'),
+            },
+            holidayAction(date, 'Mark as holiday for all'),
+        ];
+    }
 
     return (
         <>
@@ -225,7 +277,7 @@ export default function AttendanceSheetPage() {
                             icon={EllipsisVertical}
                             label="Sheet actions"
                             aria-haspopup="dialog"
-                            onClick={() => setMenu({ placement: null })}
+                            onClick={() => setMenu({})}
                         />
                     )
                 }
@@ -323,6 +375,7 @@ export default function AttendanceSheetPage() {
                                     today={today}
                                     onOpen={onOpen}
                                     onRowMenu={onRowMenu}
+                                    onDayMenu={onDayMenu}
                                 />
                             </div>
                         );
@@ -332,7 +385,7 @@ export default function AttendanceSheetPage() {
 
             <SheetMenu
                 open={Boolean(menu) && canAct}
-                title={menuPlacement ? menuPlacement.employeeName || 'Unknown employee' : 'Sheet actions'}
+                title={menuTitle}
                 actions={menuActions}
                 onClose={() => setMenu(null)}
             />
@@ -347,6 +400,17 @@ export default function AttendanceSheetPage() {
                 online={online}
                 onApply={applyFill}
                 onClose={() => setBulkScope(null)}
+            />
+            <HolidaySheet
+                open={Boolean(holidayDate) && canAct}
+                initialDate={holidayDate}
+                month={month}
+                placements={placements}
+                days={days}
+                cells={cells}
+                online={online}
+                onApply={applyHoliday}
+                onClose={() => setHolidayDate(null)}
             />
             <CellSheet
                 target={target}

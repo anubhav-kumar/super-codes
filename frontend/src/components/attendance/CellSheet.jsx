@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { maxLength } from '../../utils/validation.js';
-import { NOTE_MAX, STATUSES, isWeeklyOff, statusLabel, weekdayShort } from '../../utils/attendance.js';
+import { NOTE_MAX, STATUSES, batchName, batchSize, isWeeklyOff, statusLabel, weekdayShort } from '../../utils/attendance.js';
 import TextArea from '../form/TextArea.jsx';
 import Alert from '../ui/Alert.jsx';
 import Button from '../ui/Button.jsx';
@@ -9,7 +9,7 @@ import Sheet from '../ui/Sheet.jsx';
 /**
  * One day of one placement (F-28): the seven statuses with color dots, a note, Save and Clear.
  * A single instance serves the whole sheet; `target` picks the cell ({ placement, date }) or null when closed.
- *   cell       the merged cell ({ status, note, sync, itemId, error, batch }) or undefined (Unmarked)
+ *   cell       the merged cell ({ status, note, sync, itemId, error, batch, op }) or undefined (Unmarked)
  *   onSave({ status, note }), onClear(), onRetry(itemId), onDiscard(itemId), onClose()
  * Saving and clearing work offline: they go through the outbox and show as pending.
  */
@@ -88,13 +88,13 @@ export default function CellSheet({ target, cell, onSave, onClear, onRetry, onDi
                     >
                         {statusLabel(cell.status)} was not saved.
                         {cell.batch > 1 &&
-                            ` It is part of "Mark remaining as Present" (${cell.batch} days): Retry and Discard apply to all of them.`}
+                            ` It is part of "${batchName(cell.op, date)}" (${batchSize(cell.op, cell.batch)}): Retry and Discard apply to all of them.`}
                     </Alert>
                 )}
                 {cell && cell.sync === 'pending' && (
                     <p className="text-sm text-warning-700">
                         Waiting to sync: {statusLabel(cell.status)}
-                        {cell.batch > 0 ? ' (Mark remaining as Present)' : ''}.
+                        {cell.batch > 0 ? ` (${batchName(cell.op, date)})` : ''}.
                     </p>
                 )}
                 {impliedOff && (

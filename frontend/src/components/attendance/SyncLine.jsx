@@ -1,12 +1,12 @@
 import { CircleAlert, CircleCheck, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
-import { statusLabel, weekdayShort } from '../../utils/attendance.js';
+import { batchName, batchSize, statusLabel, weekdayShort } from '../../utils/attendance.js';
 import Button from '../ui/Button.jsx';
 import Sheet from '../ui/Sheet.jsx';
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-/** Failed days as review rows: one row per single-day change, one row per "Mark remaining as Present" item. */
+/** Failed days as review rows: one row per single-day change, one row per batch item (F-29 fill, F-30 holiday). */
 function reviewRows(failed, names) {
     const rows = [];
     const fills = new Map();
@@ -23,7 +23,7 @@ function reviewRows(failed, names) {
         }
         let row = fills.get(f.itemId);
         if (!row) {
-            row = { key: f.itemId, itemId: f.itemId, error: f.error, people: new Set(), from: f.date, to: f.date, count: 0 };
+            row = { key: f.itemId, itemId: f.itemId, op: f.op, error: f.error, people: new Set(), from: f.date, to: f.date, count: 0 };
             fills.set(f.itemId, row);
             rows.push(row);
         }
@@ -34,8 +34,13 @@ function reviewRows(failed, names) {
     }
     for (const row of fills.values()) {
         const range = row.from === row.to ? row.from : `${row.from} to ${row.to}`;
-        row.title = `Mark remaining as Present · ${plural(row.count, 'day', 'days')}`;
-        row.detail = `${[...row.people].join(', ')} · ${range}. Retry and Discard apply to all of these days.`;
+        if (row.op === 'holiday') {
+            row.title = `${batchName('holiday', row.from)} · ${batchSize('holiday', row.count)}`;
+            row.detail = `${[...row.people].join(', ')}. Retry and Discard apply to all of them.`;
+        } else {
+            row.title = `${batchName('fill')} · ${batchSize('fill', row.count)}`;
+            row.detail = `${[...row.people].join(', ')} · ${range}. Retry and Discard apply to all of these days.`;
+        }
     }
     return rows;
 }
@@ -43,8 +48,8 @@ function reviewRows(failed, names) {
 /**
  * The sheet's sync line: "All changes saved", "3 changes waiting to sync" (amber), or
  * "2 changes not saved · Review" (red), which opens the list of this sheet's failed days with Retry and Discard.
- *   failed: [{ key, placementId, date, status, error, itemId, batch }], names: Map placementId -> employee name
- * The days of one failed "Mark remaining as Present" (F-29) item are listed as one row.
+ *   failed: [{ key, placementId, date, status, error, itemId, batch, op }], names: Map placementId -> employee name
+ * The days of one failed batch item ("Mark remaining as Present", F-29, or "Holiday for all", F-30) are one row.
  */
 export default function SyncLine({ pendingCount, failed, names, online, onRetry, onDiscard }) {
     const [open, setOpen] = useState(false);

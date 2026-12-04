@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
-import { attendanceFillWrites, attendanceWrite, getAttendanceSheet } from '../api/attendance.js';
+import {
+    attendanceFillWrites,
+    attendanceHolidayWrites,
+    attendanceWrite,
+    getAttendanceSheet,
+    trimBatchWrite,
+} from '../api/attendance.js';
 import { discardItem, enqueueWrite, getSentResult, replayOutbox, updateFailedItem } from '../offline/outbox.js';
-import { cellKey, isFillItem } from '../utils/attendance.js';
+import { cellKey, isBatchItem, isFillItem } from '../utils/attendance.js';
 import useOutbox from './useOutbox.js';
 import useResource from './useResource.js';
 
@@ -38,22 +44,26 @@ const isOpen = (map, key) => {
  *   cells                     Map cellKey -> { status, note, sync: 'saved' | 'pending' | 'failed', itemId, error }
  *                             (days with no entry and no change are absent)
  *   pendingCount, failedCount cells waiting to sync / not saved
- *   failed                    [{ key, placementId, date, status, note, itemId, error, batch }]
+ *   failed                    [{ key, placementId, date, status, note, itemId, error, batch, op }]
  *   mark({ placementId, date, status, note })   status null clears the day
  *   fillPresent([{ placementId, date }])         "Mark remaining as Present" (F-29), resolves to the day count
+ *   markHoliday({ date, placementIds, note })    "Mark as holiday for all" (F-30), resolves to the placement count
  *   retry(itemId), discard(itemId)
  * }
- * A cell from a fill item also has `batch`: the number of days in that item (Retry and Discard act on all of them).
- * Option onFillSynced({ written, skipped: { ALREADY_MARKED, OUTSIDE_PLACEMENT, PLACEMENT_NOT_FOUND } }) runs when
- * this tab sends a fill item of this month (written is null when the response is not known).
+ * A cell from a batch item (fill or holiday) also has `batch`, the number of days in that item (Retry and Discard
+ * act on all of them), and `op` ('fill' or 'holiday').
+ * Option onBatchSynced({ op, date, written, skipped: { ALREADY_MARKED, OUTSIDE_PLACEMENT, PLACEMENT_NOT_FOUND } })
+ * runs when this tab sends a batch item of this month (written is null when the response is not known; date is the
+ * holiday's day).
  *
  * Every change goes through the outbox, online or offline: enqueueWrite(), then replayOutbox() at once.
  * Overlay rule: for each cell, the latest outbox item that contains it wins over the server data. A fill item
- * (FILL_UNMARKED) only shows on days that have no status at that point, as the server only writes those. Cached server
- * data is never edited; the overlay is computed on every render. When an item of this month leaves the outbox
- * (synced), the sheet reloads from the server.
+ * (FILL_UNMARKED) only shows on days that have no status at that point, as the server only writes those. A holiday
+ * item (OVERWRITE) is unconditional, so its days show as Holiday whatever was there. Cached server data is never
+ * edited; the overlay is computed on every render. When an item of this month leaves the outbox (synced), the
+ * sheet reloads from the server.
  */
-export default function useAttendanceSheet(clientId, month, { enabled = true, onFillSynced } = {}) {
+export default function useAttendanceSheet(clientId, month, { enabled = true, onBatchSynced } = {}) {
     const resource = useResource(({ signal }) => getAttendanceSheet(clientId, month, { signal }), [clientId, month], {
         enabled,
     });
@@ -69,8 +79,8 @@ export default function useAttendanceSheet(clientId, month, { enabled = true, on
     const prevItemsRef = useRef(null);
     const replacedIdsRef = useRef(new Set()); // items mark() dropped because a newer change replaced them
     const reloadTimerRef = useRef(null);
-    const onFillSyncedRef = useRef(onFillSynced);
-    onFillSyncedRef.current = onFillSynced;
+    const onBatchSyncedRef = useRef(onBatchSynced);
+    onBatchSyncedRef.current = onBatchSynced;
 
     const scheduleReload = useCallback(
         (delay) => {
@@ -103,19 +113,21 @@ export default function useAttendanceSheet(clientId, month, { enabled = true, on
             const next = new Map(settledRef.current);
             for (const item of sent) {
                 const fill = isFillItem(item);
-                // A fill's skipped days (any 200 is a success) were left as they were: nothing to keep on screen.
-                const result = fill ? getSentResult(item.id) : undefined;
+                const batch = isBatchItem(item);
+                // A batch's skipped days (any 200 is a success) were left as they were: nothing to keep on screen.
+                const result = batch ? getSentResult(item.id) : undefined;
                 const skipped = result && Array.isArray(result.skipped) ? result.skipped : null;
                 const skippedKeys = new Set((skipped || []).map((x) => lowerKey(x.placementId, x.date)));
                 for (const cell of item.meta.cells || []) {
                     if (skippedKeys.has(lowerKey(cell.placementId, cell.date))) continue;
                     next.set(cellKey(cell.placementId, cell.date), { cell, attempts: 0, fill });
                 }
-                if (fill && onFillSyncedRef.current) {
+                if (batch && onBatchSyncedRef.current) {
                     const counts = { ALREADY_MARKED: 0, OUTSIDE_PLACEMENT: 0, PLACEMENT_NOT_FOUND: 0 };
                     for (const x of skipped || []) counts[x.reason] = (counts[x.reason] || 0) + 1;
                     const written = result && Array.isArray(result.written) ? result.written.length : null;
-                    onFillSyncedRef.current({ written, skipped: counts });
+                    const first = (item.meta.cells || [])[0];
+                    onBatchSyncedRef.current({ op: item.meta.op, date: first ? first.date : null, written, skipped: counts });
                 }
             }
             settledRef.current = next;
@@ -159,7 +171,8 @@ export default function useAttendanceSheet(clientId, month, { enabled = true, on
         }
         // Outbox items are oldest first, so later items overwrite earlier ones.
         for (const item of sheetItems) {
-            const fill = isFillItem(item);
+            const fill = isFillItem(item); // conditional: only days with no status; a holiday overwrites any status
+            const batch = isBatchItem(item);
             const itemCells = item.meta.cells || [];
             for (const cell of itemCells) {
                 const key = cellKey(cell.placementId, cell.date);
@@ -170,7 +183,8 @@ export default function useAttendanceSheet(clientId, month, { enabled = true, on
                     sync: item.status === 'failed' ? 'failed' : 'pending',
                     itemId: item.id,
                     error: item.error || null,
-                    batch: fill ? itemCells.length : 0,
+                    batch: batch ? itemCells.length : 0,
+                    op: batch ? item.meta.op : null,
                 });
             }
         }
@@ -191,41 +205,63 @@ export default function useAttendanceSheet(clientId, month, { enabled = true, on
         return { pendingCount: pending, failedCount: failedCells.length, failed: failedCells };
     }, [cells]);
 
+    // Before a new change to the days in `keys` is queued, older changes to those days that could land after it are
+    // removed, so the server ends with the newest change:
+    //   - older single-day items for one of these days (pending or failed) are dropped. The server keeps the last
+    //     write it receives, so a failed one retried later, or two queued writes, could leave the wrong final state.
+    //     An item already being sent still goes first, because the outbox replays one item at a time in order.
+    //   - a batch (F-29 fill or F-30 holiday) is never dropped for this. A pending batch is sent before the new
+    //     change (oldest first), so the day ends with the new change. A failed batch would be retried after it, so
+    //     these days are taken out of it (an OVERWRITE holiday would otherwise overwrite them); a batch left with no
+    //     day is dropped.
+    const supersede = useCallback(
+        async (keys) => {
+            const inKeys = (c) => keys.has(cellKey(c.placementId, c.date));
+            for (const item of sheetItems) {
+                const itemCells = item.meta.cells || [];
+                if (!isBatchItem(item)) {
+                    if (itemCells.length > 0 && itemCells.every(inKeys)) {
+                        replacedIdsRef.current.add(item.id);
+                        await discardItem(item.id);
+                    }
+                    continue;
+                }
+                if (item.status !== 'failed' || !itemCells.some(inKeys)) continue;
+                const trimmed = trimBatchWrite(item, (c) => !inKeys(c));
+                if (trimmed) {
+                    await updateFailedItem(item.id, trimmed);
+                } else {
+                    replacedIdsRef.current.add(item.id);
+                    await discardItem(item.id);
+                }
+            }
+        },
+        [sheetItems]
+    );
+
     const mark = useCallback(
         async ({ placementId, date, status, note }) => {
             const req = attendanceWrite({ clientId, month, cells: [{ placementId, date, status: status || null, note }] });
-            // Collapse to the latest write per placement + date: older single-day items for this day (pending or
-            // failed) are dropped. The server keeps the last write it receives, so a failed one retried later, or
-            // two queued writes, could otherwise leave the wrong final state. An item already being sent still
-            // goes first, because the outbox replays one item at a time in order.
-            // Only single-day items are dropped, never a fill (F-29) that covers this day among others: a pending
-            // fill is sent before this change (oldest first), so the day ends with this change. A failed fill
-            // would be retried after it, so this day is taken out of it instead (the fill is dropped if it was
-            // its only day).
-            const key = cellKey(placementId, date);
-            const hasKey = (i) => (i.meta.cells || []).some((c) => cellKey(c.placementId, c.date) === key);
-            const superseded = sheetItems.filter(
-                (i) => !isFillItem(i) && (i.meta.cells || []).every((c) => cellKey(c.placementId, c.date) === key)
-            );
-            for (const item of superseded) {
-                replacedIdsRef.current.add(item.id);
-                await discardItem(item.id);
-            }
-            const failedFills = sheetItems.filter((i) => isFillItem(i) && i.status === 'failed' && hasKey(i));
-            for (const item of failedFills) {
-                const rest = item.meta.cells.filter((c) => cellKey(c.placementId, c.date) !== key);
-                if (rest.length === 0) {
-                    replacedIdsRef.current.add(item.id);
-                    await discardItem(item.id);
-                } else {
-                    const [w] = attendanceFillWrites({ clientId: item.meta.clientId, month: item.meta.month, cells: rest });
-                    await updateFailedItem(item.id, { body: w.body, meta: w.meta });
-                }
-            }
+            await supersede(new Set([cellKey(placementId, date)]));
             await enqueueWrite(req);
             replayOutbox().catch(() => {});
         },
-        [clientId, month, sheetItems]
+        [clientId, month, supersede]
+    );
+
+    // "Mark as holiday for all" (F-30): one OVERWRITE item for every placement active on `date` (holidayPlan() on the
+    // merged view), sent like any other change, online or offline. It is unconditional, like a single-day change, so
+    // the same supersede rule applies to its days first.
+    const markHoliday = useCallback(
+        async ({ date, placementIds, note }) => {
+            const writes = attendanceHolidayWrites({ clientId, month, date, placementIds, note });
+            if (writes.length === 0) return 0;
+            await supersede(new Set(placementIds.map((id) => cellKey(id, date))));
+            for (const w of writes) await enqueueWrite(w);
+            replayOutbox().catch(() => {});
+            return placementIds.length;
+        },
+        [clientId, month, supersede]
     );
 
     // "Mark remaining as Present" (F-29): the days come from remainingWorkingCells() on the merged view. One
@@ -249,6 +285,7 @@ export default function useAttendanceSheet(clientId, month, { enabled = true, on
         failed,
         mark,
         fillPresent,
+        markHoliday,
         retry,
         discard,
     };

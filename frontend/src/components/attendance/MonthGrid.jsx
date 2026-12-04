@@ -108,9 +108,10 @@ const GridRow = memo(
  * Month view (lg default, F-28): a grid with a sticky first column (name and code; 112 px on phones, 176 px on lg)
  * and one 36 px column per day. It scrolls sideways on phones. Tapping a cell opens the cell sheet.
  * Days outside a placement's dates are hatched and cannot be tapped. Tapping a name opens the row menu
- * (`onRowMenu(placement)`, F-29 "Mark remaining as Present for <name>").
+ * (`onRowMenu(placement)`, F-29 "Mark remaining as Present for <name>"). Tapping a day header opens the day menu
+ * (`onDayMenu(date)`, F-30 "Mark as holiday for all").
  */
-export default function MonthGrid({ placements, days, cells, today, onOpen, onRowMenu }) {
+export default function MonthGrid({ placements, days, cells, today, onOpen, onRowMenu, onDayMenu }) {
     return (
         <div className="overflow-x-auto rounded-lg border border-line bg-surface">
             <table className="border-separate border-spacing-0 text-center">
@@ -119,18 +120,37 @@ export default function MonthGrid({ placements, days, cells, today, onOpen, onRo
                         <th scope="col" className={`${NAME_COL} px-2 py-1 text-left text-xs font-medium text-ink-muted`}>
                             Employee
                         </th>
-                        {days.map((date) => (
-                            <th
-                                key={date}
-                                scope="col"
-                                className={`w-10 min-w-10 px-0 py-1 text-xs font-medium tabular-nums ${date === today ? 'bg-primary-50 text-primary-700' : 'text-ink-muted'}`}
-                            >
-                                <span className="block text-ink">{dayNumber(date)}</span>
-                                <span className="block" title={weekdayShort(date)}>
-                                    {weekdayInitial(date)}
-                                </span>
-                            </th>
-                        ))}
+                        {days.map((date) => {
+                            const head = (
+                                <>
+                                    <span className="block text-ink">{dayNumber(date)}</span>
+                                    <span className="block" title={weekdayShort(date)}>
+                                        {weekdayInitial(date)}
+                                    </span>
+                                </>
+                            );
+                            return (
+                                <th
+                                    key={date}
+                                    scope="col"
+                                    className={`w-10 min-w-10 p-0 text-xs font-medium tabular-nums ${date === today ? 'bg-primary-50 text-primary-700' : 'text-ink-muted'}`}
+                                >
+                                    {onDayMenu ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => onDayMenu(date)}
+                                            aria-haspopup="dialog"
+                                            aria-label={`${date} ${weekdayShort(date)}: day actions`}
+                                            className="block min-h-11 w-full px-0 py-1 hover:bg-canvas focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500"
+                                        >
+                                            {head}
+                                        </button>
+                                    ) : (
+                                        <div className="px-0 py-1">{head}</div>
+                                    )}
+                                </th>
+                            );
+                        })}
                     </tr>
                 </thead>
                 <tbody>

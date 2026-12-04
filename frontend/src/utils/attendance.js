@@ -84,6 +84,56 @@ export function isWeeklyOff(placement, date) {
 /** True for an outbox item of "Mark remaining as Present" (F-29): a FILL_UNMARKED batch of many days. */
 export const isFillItem = (item) => Boolean(item && item.meta && item.meta.op === 'fill');
 
+/** True for an outbox item of "Mark as holiday for all" (F-30): an OVERWRITE batch, one day for many placements. */
+export const isHolidayItem = (item) => Boolean(item && item.meta && item.meta.op === 'holiday');
+
+/** True for any batch outbox item (F-29 fill, F-30 holiday). A later single-day change never drops one. */
+export const isBatchItem = (item) => isFillItem(item) || isHolidayItem(item);
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * How a failed or pending batch is named in the UI, from its op and its days:
+ *   fill    -> "Mark remaining as Present" / "14 days"
+ *   holiday -> "Holiday for all on 2026-12-25" / "6 employees"
+ */
+export function batchName(op, date) {
+    return op === 'holiday' ? `Holiday for all${date ? ` on ${date}` : ''}` : 'Mark remaining as Present';
+}
+export const batchSize = (op, n) => (op === 'holiday' ? plural(n, 'employee', 'employees') : plural(n, 'day', 'days'));
+
+/**
+ * "Mark as holiday for all" (F-30) on `date`: every placement active that day, each with its merged cell
+ * (server data plus this device's unsynced changes), split into
+ *   targets      [placement]                       every placement active on the date (one batch entry each)
+ *   conflicts    [{ placement, cell }]             those with a status other than Holiday (pending or failed included)
+ *   alreadyHoliday  number of targets already Holiday
+ */
+export function holidayPlan({ placements, cells, date }) {
+    const targets = [];
+    const conflicts = [];
+    let alreadyHoliday = 0;
+    if (!date) return { targets, conflicts, alreadyHoliday };
+    for (const p of placements) {
+        if (!isInPlacement(p, date)) continue;
+        targets.push(p);
+        const cell = cells.get(cellKey(p.placementId, date));
+        if (!cell || !cell.status) continue;
+        if (cell.status === 'HOLIDAY') alreadyHoliday += 1;
+        else conflicts.push({ placement: p, cell });
+    }
+    return { targets, conflicts, alreadyHoliday };
+}
+
+/** The note of a Holiday already on `date` (merged view), to prefill "Mark as holiday for all". */
+export function existingHolidayNote({ placements, cells, date }) {
+    for (const p of placements) {
+        const cell = cells.get(cellKey(p.placementId, date));
+        if (cell && cell.status === 'HOLIDAY' && cell.note) return cell.note;
+    }
+    return '';
+}
+
 /**
  * The default "Up to" day of "Mark remaining as Present" (F-29): today in the current month, the month's last
  * day in a past month. A future month also defaults to its last day (the sheet warns that the days are ahead).
