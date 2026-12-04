@@ -22,3 +22,12 @@ export function createEmployee(data) {
 export function listEmployees({ signal } = {}) {
     return requestAllPages('/employees?status=ALL&limit=500', { signal });
 }
+
+/**
+ * GET /employees/{employeeId} -> 200 Employee (every field; bank.accountNumber in full, masked on screen).
+ * 404 EMPLOYEE_NOT_FOUND: unknown id (also an id that is not a UUID).
+ * The response holds contact and bank details: show it only on the details screen and never log it.
+ */
+export function getEmployee(employeeId, { signal } = {}) {
+    return request(`/employees/${encodeURIComponent(employeeId)}`, { signal });
+}
