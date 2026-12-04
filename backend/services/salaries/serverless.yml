@@ -1,0 +1,157 @@
+# Salaries service: record, view, edit and delete employee salary entries (routes under /salaries).
+# Owns the table salaries; reads the employees table (owned by the employees service) to check the employee.
+# Functions for F-18, F-19 and F-20 below; the table, GSI and IAM declared with F-18 also cover F-19 (list) and F-20 (edit, delete).
+# Salaries are personal data: authenticated routes only, never logged.
+service: contractor-invoicing-salaries
+
+frameworkVersion: '3'
+
+custom:
+  prefix: contractor-invoicing-${sls:stage}
+  tableArn: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/contractor-invoicing-${sls:stage}
+  # Shared CORS setting for every route (copied from services/health/serverless.yml).
+  cors:
+    origin: '*'
+    headers:
+      - Content-Type
+      - Authorization
+      - Idempotency-Key
+      - X-Amz-Date
+      - X-Api-Key
+      - X-Amz-Security-Token
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'prod'}
+  region: ${opt:region, 'ap-south-1'}
+  deploymentMethod: direct
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  apiGateway:
+    restApiId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiId}
+    restApiRootResourceId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiRootResourceId}
+  environment:
+    STAGE: ${sls:stage}
+    USERS_TABLE: ${self:custom.prefix}-users
+    SESSIONS_TABLE: ${self:custom.prefix}-sessions
+    SALARIES_TABLE: ${self:custom.prefix}-salaries
+    EMPLOYEES_TABLE: ${self:custom.prefix}-employees
+  iam:
+    role:
+      statements:
+        # Every service: authentication reads (common/auth.authenticate).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+          Resource:
+            - ${self:custom.tableArn}-users
+            - ${self:custom.tableArn}-sessions
+        # Own table (backend plan section 5, P-05), including the byEmployee GSI for the history (F-19).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:ConditionCheckItem
+          Resource:
+            - ${self:custom.tableArn}-salaries
+            - ${self:custom.tableArn}-salaries/index/*
+        # The employee must exist (F-18). Table owned by the employees service; read only.
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+          Resource:
+            - ${self:custom.tableArn}-employees
+
+package:
+  patterns:
+    - '!node_modules/**'
+    - '!tests/**'
+    - '!package-lock.json'
+
+layers:
+  common:
+    path: ../../libs/common
+    name: ${self:service}-${sls:stage}-common
+    description: contractor-invoicing common layer (common modules + vendored AWS SDK v3)
+    compatibleRuntimes:
+      - nodejs20.x
+
+functions:
+  # F-18 Record a salary entry
+  create:
+    handler: handlers/create.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: salaries
+          method: post
+          cors: ${self:custom.cors}
+
+  # F-19 View current salary and salary history
+  list:
+    handler: handlers/list.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: salaries
+          method: get
+          cors: ${self:custom.cors}
+
+  # F-20 Edit or delete a salary entry
+  update:
+    handler: handlers/update.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: salaries/{salaryId}
+          method: put
+          cors: ${self:custom.cors}
+
+  delete:
+    handler: handlers/delete.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: salaries/{salaryId}
+          method: delete
+          cors: ${self:custom.cors}
+
+resources:
+  Resources:
+    SalariesTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-salaries
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: id
+            AttributeType: S
+          - AttributeName: employeeId
+            AttributeType: S
+          - AttributeName: effectiveFrom
+            AttributeType: S
+        KeySchema:
+          - AttributeName: id
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          # Salary entries of an employee by effective date (F-19 history; salary in effect on a date, Later).
+          # Guard items never carry employeeId / effectiveFrom, so they never appear here.
+          - IndexName: byEmployee
+            KeySchema:
+              - AttributeName: employeeId
+                KeyType: HASH
+              - AttributeName: effectiveFrom
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
