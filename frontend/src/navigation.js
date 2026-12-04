@@ -11,6 +11,7 @@ export const NAV_ITEMS = [
     { to: '/account/password', label: 'Change password', icon: KeyRound, order: 90, mobile: 'more' },
     // P-02
     // P-03
+    { to: '/employees', label: 'Employees', icon: Users, order: 40, mobile: 'bar' },
     // P-04
     // P-06
     // P-07

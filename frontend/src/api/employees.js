@@ -1,4 +1,4 @@
-import { request } from './client.js';
+import { request, requestAllPages } from './client.js';
 
 /** Employees (API contract P-03, service employees: /employees). Every call sends the token. */
 
@@ -11,4 +11,14 @@ import { request } from './client.js';
  */
 export function createEmployee(data) {
     return request('/employees', { method: 'POST', body: data });
+}
+
+/**
+ * GET /employees?status=ALL&limit=500, following nextToken -> { items: [EmployeeSummary], nextToken: null }.
+ * EmployeeSummary: { id, fullName, employeeCode, jobTitle, countryOfWork, status: 'ACTIVE' | 'INACTIVE' },
+ * sorted by fullName case-insensitively. Every status is loaded once and filtered and searched on the device,
+ * so one cached response (stable URL) serves every filter offline. A page may hold fewer items than the limit.
+ */
+export function listEmployees({ signal } = {}) {
+    return requestAllPages('/employees?status=ALL&limit=500', { signal });
 }
