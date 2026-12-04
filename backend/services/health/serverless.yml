@@ -1,7 +1,21 @@
 # Health check service. Attaches GET /health to the shared contractor-invoicing REST API.
+# New services copy this file (backend plan section 2.2), including custom.cors.
 service: contractor-invoicing-health
 
 frameworkVersion: '3'
+
+custom:
+  # Shared CORS setting for every route. Origin "*": the CloudFront URL does not exist on the
+  # first backend deploy. Plain `cors: true` would not allow Idempotency-Key (sent by the outbox).
+  cors:
+    origin: '*'
+    headers:
+      - Content-Type
+      - Authorization
+      - Idempotency-Key
+      - X-Amz-Date
+      - X-Api-Key
+      - X-Amz-Security-Token
 
 provider:
   name: aws
@@ -26,7 +40,7 @@ layers:
   common:
     path: ../../libs/common
     name: ${self:service}-${sls:stage}-common
-    description: contractor-invoicing common layer (logger, http helpers)
+    description: contractor-invoicing common layer (common modules + vendored AWS SDK v3)
     compatibleRuntimes:
       - nodejs20.x
 
@@ -39,5 +53,4 @@ functions:
       - http:
           path: health
           method: get
-          # Origin "*": the CloudFront URL does not exist on the first backend deploy.
-          cors: true
+          cors: ${self:custom.cors}

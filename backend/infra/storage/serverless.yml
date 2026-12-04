@@ -1,0 +1,134 @@
+# File storage for the whole project (backend-architecture.md section 17): one private S3 bucket,
+# served only through this stack's CloudFront distribution. Declares no functions.
+# Services read the outputs via ${cf:contractor-invoicing-storage-${sls:stage}.*} and get
+# s3:PutObject on their own key prefix only. deploy.js deploys this stack in Phase 1.
+service: contractor-invoicing-storage
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  stage: ${opt:stage, 'prod'}
+  region: ${opt:region, 'ap-south-1'}
+  deploymentMethod: direct
+
+resources:
+  Resources:
+    FilesBucket:
+      Type: AWS::S3::Bucket
+      # The bucket name is fixed, so a retained bucket would block the next deploy of the project.
+      DeletionPolicy: Delete
+      UpdateReplacePolicy: Delete
+      Properties:
+        BucketName: ${aws:accountId}-contractor-invoicing
+        PublicAccessBlockConfiguration:
+          BlockPublicAcls: true
+          BlockPublicPolicy: true
+          IgnorePublicAcls: true
+          RestrictPublicBuckets: true
+        OwnershipControls:
+          Rules:
+            - ObjectOwnership: BucketOwnerEnforced
+        BucketEncryption:
+          ServerSideEncryptionConfiguration:
+            - ServerSideEncryptionByDefault:
+                SSEAlgorithm: AES256
+        # Versioning stays off (not declared). Browsers upload with pre-signed PUT URLs.
+        # Origin "*" like the API: the signature, not CORS, authorizes an upload.
+        CorsConfiguration:
+          CorsRules:
+            - AllowedMethods: [PUT]
+              AllowedOrigins: ['*']
+              AllowedHeaders: [Content-Type, Content-Length, Cache-Control, If-None-Match]
+              MaxAge: 3000
+
+    FilesOriginAccessControl:
+      Type: AWS::CloudFront::OriginAccessControl
+      Properties:
+        OriginAccessControlConfig:
+          Name: ${self:service}-${sls:stage}-oac
+          Description: CloudFront access to the contractor-invoicing files bucket
+          OriginAccessControlOriginType: s3
+          SigningBehavior: always
+          SigningProtocol: sigv4
+
+    FilesResponseHeadersPolicy:
+      Type: AWS::CloudFront::ResponseHeadersPolicy
+      Properties:
+        ResponseHeadersPolicyConfig:
+          Name: ${self:service}-${sls:stage}-files
+          Comment: Immutable caching, CORS for GET/HEAD, nosniff
+          CorsConfig:
+            AccessControlAllowCredentials: false
+            AccessControlAllowHeaders:
+              Items: ['*']
+            AccessControlAllowMethods:
+              Items: [GET, HEAD]
+            AccessControlAllowOrigins:
+              Items: ['*']
+            OriginOverride: true
+          CustomHeadersConfig:
+            Items:
+              # A key never gets new content, so every file can be cached for a year.
+              - Header: Cache-Control
+                Value: public, max-age=31536000, immutable
+                Override: true
+          SecurityHeadersConfig:
+            ContentTypeOptions:
+              Override: true
+
+    FilesDistribution:
+      Type: AWS::CloudFront::Distribution
+      Properties:
+        DistributionConfig:
+          Enabled: true
+          Comment: contractor-invoicing files (${sls:stage})
+          HttpVersion: http2and3
+          Origins:
+            - Id: files-s3
+              DomainName: { 'Fn::GetAtt': [FilesBucket, RegionalDomainName] }
+              OriginAccessControlId: { 'Fn::GetAtt': [FilesOriginAccessControl, Id] }
+              S3OriginConfig:
+                OriginAccessIdentity: ''
+          DefaultCacheBehavior:
+            TargetOriginId: files-s3
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            # AWS managed policy "CachingOptimized".
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            ResponseHeadersPolicyId: { Ref: FilesResponseHeadersPolicy }
+
+    FilesBucketPolicy:
+      Type: AWS::S3::BucketPolicy
+      Properties:
+        Bucket: { Ref: FilesBucket }
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Sid: AllowCloudFrontRead
+              Effect: Allow
+              Principal:
+                Service: cloudfront.amazonaws.com
+              Action: s3:GetObject
+              Resource:
+                'Fn::Join': ['', [{ 'Fn::GetAtt': [FilesBucket, Arn] }, '/*']]
+              Condition:
+                StringEquals:
+                  'AWS:SourceArn':
+                    'Fn::Join':
+                      - ''
+                      - ['arn:aws:cloudfront::', { Ref: 'AWS::AccountId' }, ':distribution/', { Ref: FilesDistribution }]
+
+  Outputs:
+    FilesBucketName:
+      Value: { Ref: FilesBucket }
+    FilesBucketArn:
+      Value: { 'Fn::GetAtt': [FilesBucket, Arn] }
+    FilesDistributionId:
+      Value: { Ref: FilesDistribution }
+    FilesBaseUrl:
+      Description: Base URL of every file (FILES_BASE_URL + '/' + key)
+      Value:
+        'Fn::Join': ['', ['https://', { 'Fn::GetAtt': [FilesDistribution, DomainName] }]]

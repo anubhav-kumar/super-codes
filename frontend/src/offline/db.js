@@ -34,8 +34,17 @@ export async function setData(key, value) {
     return (await getDb()).put('data', value, key);
 }
 
+const clearListeners = new Set();
+
+/** Called after clearAll(), so the outbox can tell its subscribers that it is empty. */
+export function subscribeCleared(listener) {
+    clearListeners.add(listener);
+    return () => clearListeners.delete(listener);
+}
+
 /** Clears all locally stored data and queued writes (e.g. on logout). */
 export async function clearAll() {
     const db = await getDb();
     await Promise.all([db.clear('data'), db.clear('outbox')]);
+    for (const l of clearListeners) l();
 }
