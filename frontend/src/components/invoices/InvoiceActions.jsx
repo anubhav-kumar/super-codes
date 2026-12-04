@@ -31,7 +31,7 @@ import RecalculateDialog, { RecalculateSummary } from './RecalculateDialog.jsx';
  *     cancelled Invoice is remembered for the lists (invoiceChanges.js) and handed to the page with the toast
  *     "Invoice INV-1042 cancelled". 404 / 409 INVOICE_NOT_ISSUED: onStale(error, notice).
  *   - CANCELLED: no header action; the page's "Cancelled" Alert offers "Generate new draft" (F-32 form).
- *   - Every status: P-09 InvoicePdfActions (first): F-39 "Download PDF" (icon only on phones); F-40 Share goes there.
+ *   - Every status: P-09 InvoicePdfActions (first): F-39 "Download PDF" and F-40 "Share PDF" (both icon only on phones; Share only where files can be shared).
  *     It also works offline and on a cached copy.
  * Every action except the PDF is online only: disabled offline; the page shows "Connect to the internet to …".
  *
