@@ -18,5 +18,6 @@ export const NAV_ITEMS = [
     // P-06
     { to: '/contracts', label: 'Contracts', icon: FileText, order: 60, mobile: 'more' },
     // P-07
+    { to: '/attendance', label: 'Attendance', icon: CalendarCheck, order: 20, mobile: 'bar' },
     // P-08
 ];

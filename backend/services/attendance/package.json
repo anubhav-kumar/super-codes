@@ -1,0 +1,7 @@
+{
+  "name": "contractor-invoicing-attendance",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Attendance service: daily attendance entries per placement (table attendance)",
+  "license": "UNLICENSED"
+}

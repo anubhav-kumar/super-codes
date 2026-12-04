@@ -1,0 +1,186 @@
+# Attendance service: daily attendance entries per placement (routes under /attendance).
+# Owns the table attendance, which invoices (P-08) reads through the byClientMonth index by its fixed name.
+# Reads placements and contracts (P-06), employees (P-03) and clients (P-04) by their fixed names.
+# F-28 creates the service, the table (with every GSI P-07 and P-08 need) and the IAM for all of P-07;
+# F-29 adds POST /attendance/entries/batch (F-30 uses the same route).
+service: contractor-invoicing-attendance
+
+frameworkVersion: '3'
+
+custom:
+  prefix: contractor-invoicing-${sls:stage}
+  tableArn: arn:aws:dynamodb:${aws:region}:${aws:accountId}:table/contractor-invoicing-${sls:stage}
+  # Shared CORS setting for every route (copied from services/health/serverless.yml).
+  cors:
+    origin: '*'
+    headers:
+      - Content-Type
+      - Authorization
+      - Idempotency-Key
+      - X-Amz-Date
+      - X-Api-Key
+      - X-Amz-Security-Token
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  stage: ${opt:stage, 'prod'}
+  region: ${opt:region, 'ap-south-1'}
+  deploymentMethod: direct
+  memorySize: 256
+  timeout: 10
+  logRetentionInDays: 14
+  apiGateway:
+    restApiId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiId}
+    restApiRootResourceId: ${cf:contractor-invoicing-api-gateway-${sls:stage}.RestApiRootResourceId}
+  environment:
+    STAGE: ${sls:stage}
+    USERS_TABLE: ${self:custom.prefix}-users
+    SESSIONS_TABLE: ${self:custom.prefix}-sessions
+    ATTENDANCE_TABLE: ${self:custom.prefix}-attendance
+    PLACEMENTS_TABLE: ${self:custom.prefix}-placements
+    CONTRACTS_TABLE: ${self:custom.prefix}-contracts
+    EMPLOYEES_TABLE: ${self:custom.prefix}-employees
+    CLIENTS_TABLE: ${self:custom.prefix}-clients
+  iam:
+    role:
+      statements:
+        # Every service: authentication reads (common/auth).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+          Resource:
+            - ${self:custom.tableArn}-users
+            - ${self:custom.tableArn}-sessions
+        # Own table (backend plan section 5, P-07): set an entry (F-28 UpdateItem; F-29 / F-30 batch,
+        # conditional UpdateItem), clear an entry (DeleteItem), sheet entries via byClientMonth (Query),
+        # entries of a placement (Query on the table). BatchWriteItem as listed in the plan for P-07.
+        # Every write goes through UpdateItem (createdAt kept on replace), so no PutItem.
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+            - dynamodb:Query
+            - dynamodb:BatchWriteItem
+          Resource:
+            - ${self:custom.tableArn}-attendance
+            - ${self:custom.tableArn}-attendance/index/*
+        # Placements (P-06, read only): one placement (F-28 PUT), the distinct placements of a batch
+        # (F-29 BatchGetItem), the client's placements in a month (Query byClient).
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+            - dynamodb:BatchGetItem
+            - dynamodb:Query
+          Resource:
+            - ${self:custom.tableArn}-placements
+            - ${self:custom.tableArn}-placements/index/*
+        # Contracts (P-06) for reference and weeklyOffDays; employees (P-03) for names and codes.
+        - Effect: Allow
+          Action:
+            - dynamodb:BatchGetItem
+          Resource:
+            - ${self:custom.tableArn}-contracts
+            - ${self:custom.tableArn}-employees
+        # Clients (P-04) for the sheet's client check and name.
+        - Effect: Allow
+          Action:
+            - dynamodb:GetItem
+          Resource:
+            - ${self:custom.tableArn}-clients
+
+package:
+  patterns:
+    - '!node_modules/**'
+    - '!tests/**'
+    - '!package-lock.json'
+
+layers:
+  common:
+    path: ../../libs/common
+    name: ${self:service}-${sls:stage}-common
+    description: contractor-invoicing common layer (common modules + vendored AWS SDK v3)
+    compatibleRuntimes:
+      - nodejs20.x
+
+functions:
+  # F-28 Monthly attendance sheet per client
+  sheet:
+    handler: handlers/sheet.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: attendance/sheet
+          method: get
+          cors: ${self:custom.cors}
+
+  # F-28 Set (create or replace) the entry of a placement on a date
+  putEntry:
+    handler: handlers/putEntry.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: attendance/entries/{placementId}/{date}
+          method: put
+          cors: ${self:custom.cors}
+
+  # F-28 Clear the entry of a placement on a date
+  deleteEntry:
+    handler: handlers/deleteEntry.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: attendance/entries/{placementId}/{date}
+          method: delete
+          cors: ${self:custom.cors}
+
+  # F-29 Bulk mark remaining days as Present (mode FILL_UNMARKED); F-30 holiday for all (mode OVERWRITE).
+  # Up to 1000 conditional UpdateItems, 10 in parallel, so a longer timeout than the provider default.
+  batch:
+    handler: handlers/batch.handler
+    timeout: 20
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: attendance/entries/batch
+          method: post
+          cors: ${self:custom.cors}
+
+resources:
+  Resources:
+    # Created now with every GSI P-07 and P-08 need (CloudFormation adds at most one GSI per table update).
+    # byEmployeeMonth (Later, P-10) is not declared yet; employeeMonth is written from day one for it.
+    AttendanceTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:custom.prefix}-attendance
+        BillingMode: PAY_PER_REQUEST
+        PointInTimeRecoverySpecification:
+          PointInTimeRecoveryEnabled: true
+        AttributeDefinitions:
+          - AttributeName: placementId
+            AttributeType: S
+          - AttributeName: date
+            AttributeType: S
+          - AttributeName: clientMonth
+            AttributeType: S
+        KeySchema:
+          - AttributeName: placementId
+            KeyType: HASH
+          - AttributeName: date
+            KeyType: RANGE
+        GlobalSecondaryIndexes:
+          # Entries of a client for a month: clientMonth = "<clientId>#<YYYY-MM>" (F-28 sheet, P-08 invoices).
+          - IndexName: byClientMonth
+            KeySchema:
+              - AttributeName: clientMonth
+                KeyType: HASH
+              - AttributeName: date
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL

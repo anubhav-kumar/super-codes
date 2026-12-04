@@ -9,6 +9,10 @@
  *                            make it run once more after the current one ends.
  *   retryItem(id)         -> a failed item goes back to pending, then replays
  *   discardItem(id)       -> deletes an item (its change is dropped)
+ *   updateFailedItem(id, { body, meta }) -> replaces the request of a failed item (it stays failed); used to take
+ *                            days out of a failed bulk change that a newer change replaced
+ *   getSentResult(id)     -> the response body of an item sent by this tab, or undefined (the last 20 are kept,
+ *                            in memory only), so a feature can report what the server did (e.g. skipped days)
  *   subscribeOutbox(l)    -> called after any outbox change
  *   startOutboxSync()     -> replays on start, when the device or the API comes back, after sign-in,
  *                            and every 60 s while pending items exist and the device is online
@@ -25,7 +29,9 @@ import { getDb, subscribeCleared } from './db.js';
 import { getNetworkStatus, subscribeNetworkStatus } from './network.js';
 
 const PERIODIC_REPLAY_MS = 60 * 1000;
+const SENT_RESULTS_MAX = 20;
 const listeners = new Set();
+const sentResults = new Map(); // item id -> response body, oldest first
 let replayPromise = null;
 let rerun = false;
 
@@ -70,7 +76,8 @@ async function replayOnce() {
     for (const item of items) {
         if (!getSession()) return; // signed out: keep everything pending until the next sign-in
         try {
-            await request(item.path, { method: item.method, body: item.body ?? undefined, idempotencyKey: item.id });
+            const res = await request(item.path, { method: item.method, body: item.body ?? undefined, idempotencyKey: item.id });
+            keepSentResult(item.id, res ? res.data : null);
             await db.delete('outbox', item.id);
             notify();
         } catch (err) {
@@ -81,6 +88,13 @@ async function replayOnce() {
         }
     }
 }
+
+function keepSentResult(id, data) {
+    sentResults.set(id, data);
+    while (sentResults.size > SENT_RESULTS_MAX) sentResults.delete(sentResults.keys().next().value);
+}
+
+export const getSentResult = (id) => sentResults.get(id);
 
 export function replayOutbox() {
     if (replayPromise) {
@@ -107,6 +121,14 @@ export async function retryItem(id) {
     await db.put('outbox', { ...item, status: 'pending', error: null, errorCode: null });
     notify();
     await replayOutbox();
+}
+
+export async function updateFailedItem(id, { body, meta }) {
+    const db = await getDb();
+    const item = await db.get('outbox', id);
+    if (!item || item.status !== 'failed') return;
+    await db.put('outbox', { ...item, body: body === undefined ? null : body, meta: meta === undefined ? null : meta });
+    notify();
 }
 
 export async function discardItem(id) {
