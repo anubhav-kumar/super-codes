@@ -30,3 +30,12 @@ export function listClients({ signal } = {}) {
 export function getClient(clientId, { signal } = {}) {
     return request(`/clients/${encodeURIComponent(clientId)}`, { signal });
 }
+
+/**
+ * PUT /clients/{clientId} -> 200 Client. Full replace: the same fields and rules as POST /clients, without `id`.
+ * Optional fields left out are cleared. Status and createdAt do not change.
+ * 400 VALIDATION_FAILED (details [{ field, message }]), 404 CLIENT_NOT_FOUND.
+ */
+export function updateClient(clientId, data) {
+    return request(`/clients/${encodeURIComponent(clientId)}`, { method: 'PUT', body: data });
+}

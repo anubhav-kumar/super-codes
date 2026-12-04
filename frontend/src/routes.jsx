@@ -18,6 +18,7 @@ export const ROUTES = [
     { path: '/clients/new', Page: lazy(() => import('./pages/ClientNewPage.jsx')) },
     { path: '/clients', Page: lazy(() => import('./pages/ClientsPage.jsx')) },
     { path: '/clients/:clientId', Page: lazy(() => import('./pages/ClientDetailsPage.jsx')) },
+    { path: '/clients/:clientId/edit', Page: lazy(() => import('./pages/ClientEditPage.jsx')) },
     // P-05
     // P-06
     // P-07

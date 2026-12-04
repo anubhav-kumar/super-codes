@@ -1,3 +1,4 @@
+import { Pencil } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { getClient } from '../api/clients.js';
 import { CLIENT_STATUS, clientTaxLabel, paymentTermsLabel } from '../components/clients/clientList.js';
@@ -28,7 +29,7 @@ function currencyLabel(code) {
  * Client details (F-15, /clients/:clientId). Shows every Client field in cards (Billing, Address, Contact,
  * Tax registration number, Notes), then the sections other pipelines register in CLIENT_DETAIL_SECTIONS
  * (P-06 contracts, P-08 invoices). Read offline: a client opened before is shown from the cache with the
- * stale-data notice. A missing client shows "Client not found".
+ * stale-data notice. A missing client shows "Client not found". The header's "Edit" opens F-16.
  */
 export default function ClientDetailsPage() {
     const { clientId } = useParams();
@@ -42,7 +43,16 @@ export default function ClientDetailsPage() {
                 title={client ? client.companyName : 'Client'}
                 subtitle={client ? countryName(client.country) : undefined}
                 backTo="/clients"
-                actions={archived ? <StatusBadge label="Archived" /> : null}
+                actions={
+                    client ? (
+                        <>
+                            {archived && <StatusBadge label="Archived" />}
+                            <Button size="sm" variant="secondary" icon={Pencil} to={`/clients/${encodeURIComponent(client.id)}/edit`}>
+                                Edit
+                            </Button>
+                        </>
+                    ) : null
+                }
             />
             <PageContent>
                 <ResourceView
