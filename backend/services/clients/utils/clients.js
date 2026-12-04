@@ -5,7 +5,7 @@
  */
 
 const { errors, ids } = require('common');
-const { doc, commands } = require('common/database');
+const { doc, commands, isConditionalCheckFailed } = require('common/database');
 const { CLIENT, clientsTable } = require('../models/client');
 
 const clientNotFound = () => errors.notFound('CLIENT_NOT_FOUND', 'Client not found');
@@ -26,4 +26,31 @@ async function getClientItem(id) {
     return Item;
 }
 
-module.exports = { clientNotFound, pathClientId, getClientItem };
+/**
+ * Sets a client's status (F-17 archive / restore) and returns the client item after the call.
+ * - Changed: one UpdateItem (entityType = CLIENT AND status <> the new status) sets status and updatedAt.
+ * - Already in that status: nothing is written, the stored item is returned (updatedAt unchanged).
+ * - Unknown client: 404 CLIENT_NOT_FOUND; nothing is created.
+ */
+async function setClientStatus(id, status) {
+    try {
+        const { Attributes } = await doc.send(
+            new commands.UpdateCommand({
+                TableName: clientsTable(),
+                Key: { id },
+                UpdateExpression: 'SET #status = :status, updatedAt = :now',
+                ConditionExpression: 'entityType = :client AND #status <> :status',
+                ExpressionAttributeNames: { '#status': 'status' },
+                ExpressionAttributeValues: { ':status': status, ':now': ids.nowIso(), ':client': CLIENT },
+                ReturnValues: 'ALL_NEW',
+            })
+        );
+        return Attributes;
+    } catch (err) {
+        if (!isConditionalCheckFailed(err)) throw err;
+        // Not a client, or already in this status: the stored item decides.
+        return getClientItem(id);
+    }
+}
+
+module.exports = { clientNotFound, pathClientId, getClientItem, setClientStatus };

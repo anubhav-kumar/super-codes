@@ -1,6 +1,6 @@
 # Clients service: add, list, view, edit, archive and restore clients (routes under /clients).
 # Owns the table clients, which contracts, attendance and invoices read by its fixed name.
-# Later P-04 features (F-14 to F-17) add their functions below; the table and IAM already cover them.
+# P-04 features F-13 to F-17 are all below; the table and IAM cover them (no delete route, no DeleteItem).
 service: contractor-invoicing-clients
 
 frameworkVersion: '3'
@@ -115,6 +115,27 @@ functions:
       - http:
           path: clients/{clientId}
           method: put
+          cors: ${self:custom.cors}
+
+  # F-17 Archive or restore a client (clients are never deleted)
+  archiveClient:
+    handler: handlers/archiveClient.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: clients/{clientId}/archive
+          method: post
+          cors: ${self:custom.cors}
+
+  restoreClient:
+    handler: handlers/restoreClient.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: clients/{clientId}/restore
+          method: post
           cors: ${self:custom.cors}
 
 resources:
