@@ -86,6 +86,17 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-09 List and search employees (search is done by the frontend on the loaded list)
+  list:
+    handler: handlers/list.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: employees
+          method: get
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     EmployeesTable:
