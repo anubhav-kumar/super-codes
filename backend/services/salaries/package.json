@@ -1,0 +1,7 @@
+{
+  "name": "contractor-invoicing-salaries",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Salaries service: record, list, edit and delete employee salary entries (table salaries)",
+  "license": "UNLICENSED"
+}
