@@ -41,3 +41,32 @@ export function getAgencyProfile({ signal } = {}) {
 export function saveAgencyProfile(profile) {
     return request('/agency/profile', { method: 'PUT', body: profile });
 }
+
+/** The contract allows file names of 1-200 characters. Longer names keep their extension. */
+function clampFileName(name, max = 200) {
+    if (!name || name.length <= max) return name;
+    const dot = name.lastIndexOf('.');
+    const ext = dot > 0 && name.length - dot <= 10 ? name.slice(dot) : '';
+    return `${name.slice(0, max - ext.length)}${ext}`;
+}
+
+/**
+ * POST /agency/logo-uploads -> 201 { key, uploadUrl, uploadHeaders, url } (in `data`). Online only.
+ * contentType is 'image/png' or 'image/jpeg'; size must be file.size (the signed Content-Length).
+ * The upload URL is valid 15 minutes. 400 VALIDATION_FAILED for a wrong type or more than 2 MB.
+ */
+export function requestLogoUpload({ fileName, contentType, size }) {
+    return request('/agency/logo-uploads', {
+        method: 'POST',
+        body: { fileName: clampFileName(fileName), contentType, size },
+    });
+}
+
+/**
+ * PUT /agency/logo -> 200 AgencyProfile with logoKey and logoUrl updated. Online only.
+ * logoKey is a key from requestLogoUpload (after the S3 upload succeeded), or null to remove the logo.
+ * Old logo files are kept, so issued invoices still show theirs.
+ */
+export function setAgencyLogo(logoKey) {
+    return request('/agency/logo', { method: 'PUT', body: { logoKey: logoKey || null } });
+}

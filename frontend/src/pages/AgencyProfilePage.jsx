@@ -1,6 +1,7 @@
 import { Landmark, Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { AGENCY_PROFILE_DEFAULTS, getAgencyProfile, saveAgencyProfile } from '../api/agency.js';
+import AgencyLogoCard from '../components/agency/AgencyLogoCard.jsx';
 import AgencyProfileForm from '../components/agency/AgencyProfileForm.jsx';
 import AgencyProfileView from '../components/agency/AgencyProfileView.jsx';
 import PageContent from '../components/layout/PageContent.jsx';
@@ -35,7 +36,7 @@ function newer(loaded, saved) {
  * Agency profile (F-06, /settings/agency). View mode shows the saved profile in cards; edit mode is one
  * form with every field except the logo. Before the first save it shows "Set up your agency profile",
  * which opens the form with the defaults (INV-, 1, 30 days). Read offline: the cached profile shows with
- * the stale notice and Edit is disabled. F-07 adds the logo card to this page.
+ * the stale notice and Edit is disabled. The logo card (F-07) saves the logo on its own, right away.
  */
 export default function AgencyProfilePage() {
     const toast = useToast();
@@ -58,6 +59,12 @@ export default function AgencyProfilePage() {
         setSavedProfile(updated);
         setEditing(false);
         toast.show('Saved');
+        resource.reload();
+    };
+
+    /** A logo upload, replace or remove returns the updated profile: show it at once, then reload. */
+    const handleLogoChange = (updated) => {
+        setSavedProfile(updated);
         resource.reload();
     };
 
@@ -108,7 +115,10 @@ export default function AgencyProfilePage() {
                         return (
                             <>
                                 {!online && <p className="text-sm text-ink-muted">{OFFLINE_HINT}</p>}
-                                <AgencyProfileView profile={profile} />
+                                <AgencyProfileView
+                                    profile={profile}
+                                    logoCard={<AgencyLogoCard profile={profile} onChange={handleLogoChange} />}
+                                />
                             </>
                         );
                     }}
