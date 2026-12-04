@@ -1,4 +1,4 @@
-import { Pencil, Plus } from 'lucide-react';
+import { Pencil, Plus, Settings } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { MANUAL_LINES_MAX, getInvoice, refreshInvoiceLists } from '../api/invoices.js';
@@ -10,6 +10,7 @@ import InvoiceLines from '../components/invoices/InvoiceLines.jsx';
 import InvoiceNotes from '../components/invoices/InvoiceNotes.jsx';
 import { BillToCard, FromCard } from '../components/invoices/InvoiceParties.jsx';
 import InvoiceTotals from '../components/invoices/InvoiceTotals.jsx';
+import { AGENCY_MISSING_MESSAGE, AGENCY_PROFILE_PATH, ISSUE_EMPTY_HINT, issueBlocker } from '../components/invoices/issue.js';
 import { INVOICE_STATUS, invoiceStatusBadge, invoiceTitle } from '../components/invoices/invoiceStatus.js';
 import ManualLineSheet from '../components/invoices/ManualLineSheet.jsx';
 import NotesSheet from '../components/invoices/NotesSheet.jsx';
@@ -61,6 +62,13 @@ function Title({ invoice }) {
  * A 409 (no longer a draft: issued or cancelled meanwhile) or 404 (deleted) on a write closes the sheet, shows a
  * danger Alert saying nothing was saved, and reloads the invoice.
  *
+ * F-37 (drafts only, online only): "Issue" in InvoiceActions opens IssueDialog. When the draft cannot be issued the
+ * button is disabled and the screen says why: "Add at least one line to issue." (no lines), or a warning Alert with
+ * "Open agency profile" (/settings/agency) when the agency profile was never saved (invoice.agency has no legal
+ * name). After issuing: the returned Invoice is shown at once (number, dates, the copied details, no edit actions),
+ * toast "Invoice INV-1042 issued", reload, lists refreshed. 409 INVOICE_NOT_DRAFT / INVOICE_EMPTY and 404 use the
+ * same "Not saved" Alert and reload, with wording for issuing.
+ *
  * States through useResource + ResourceView: skeleton while loading; read offline from the service worker cache
  * (a stable GET URL) with the stale-data notice; never opened and offline: UnavailableOffline; 404: "Invoice not
  * found" with a way back to the list; other errors: an Alert with Retry.
@@ -78,7 +86,7 @@ export default function InvoiceDetailsPage() {
     // F-36: the Invoice returned by the last write, the open sheet, and the "not saved" notice after a 409 / 404.
     const [written, setWritten] = useState(null);
     const [sheet, setSheet] = useState(null); // null | { type: 'line', line } | { type: 'notes' }
-    const [notice, setNotice] = useState(null); // null | { message, gone }
+    const [notice, setNotice] = useState(null); // null | { title?, tone?, message, gone }
 
     const state = location.state && location.state.invoice;
     const fromState = state && state.id === invoiceId ? state : null;
@@ -108,10 +116,10 @@ export default function InvoiceDetailsPage() {
         refreshInvoiceLists(next || invoice || {});
     }
 
-    function handleStale(error) {
+    function handleStale(error, override) {
         setSheet(null);
         setWritten(null);
-        setNotice({ message: staleWriteMessage(error), gone: Boolean(error && error.status === 404) });
+        setNotice(override || { message: staleWriteMessage(error), gone: Boolean(error && error.status === 404) });
         loaded.reload();
         refreshInvoiceLists(invoice || {});
     }
@@ -174,6 +182,7 @@ function InvoiceDetails({ invoice, editable, notice, onDismissNotice, onAddLine,
     const draft = invoice.status === INVOICE_STATUS.DRAFT;
     const manualCount = Array.isArray(invoice.manualLines) ? invoice.manualLines.length : 0;
     const atMax = manualCount >= MANUAL_LINES_MAX;
+    const blocker = issueBlocker(invoice);
     const calculated = formatDateTime(invoice.calculatedAt, { seconds: false });
     const updated = formatDateTime(invoice.updatedAt, { seconds: false });
     const meta = [calculated && `Calculated ${calculated}`, updated && updated !== calculated && `Updated ${updated}`].filter(Boolean);
@@ -182,8 +191,8 @@ function InvoiceDetails({ invoice, editable, notice, onDismissNotice, onAddLine,
         <>
             {notice && (
                 <Alert
-                    tone="danger"
-                    title="Not saved"
+                    tone={notice.tone || 'danger'}
+                    title={notice.title || 'Not saved'}
                     action={
                         notice.gone ? (
                             <Button size="sm" variant="secondary" to="/invoices">
@@ -201,6 +210,21 @@ function InvoiceDetails({ invoice, editable, notice, onDismissNotice, onAddLine,
             )}
 
             {draft && !editable && <p className="text-sm text-ink-muted">{EDIT_OFFLINE_HINT}</p>}
+
+            {blocker === 'empty' && <p className="text-sm text-ink-muted">{ISSUE_EMPTY_HINT}</p>}
+            {blocker === 'agency' && (
+                <Alert
+                    tone="warning"
+                    title="Agency profile needed to issue"
+                    action={
+                        <Button size="sm" variant="secondary" icon={Settings} to={AGENCY_PROFILE_PATH}>
+                            Open agency profile
+                        </Button>
+                    }
+                >
+                    {AGENCY_MISSING_MESSAGE}
+                </Alert>
+            )}
 
             <InvoiceAlerts invoice={invoice} />
 

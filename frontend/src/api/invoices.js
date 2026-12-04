@@ -163,6 +163,25 @@ export function updateInvoiceNotes(invoiceId, notes) {
     return changeLatestDraft(invoiceId, ({ manualLines }) => ({ notes, manualLines }));
 }
 
+/* ---------------------------------------------------------------------------------------------------------------
+ * F-37 Issue an invoice. Online only (no outbox).
+ * ------------------------------------------------------------------------------------------------------------- */
+
+/**
+ * POST /invoices/{invoiceId}/issue with { issueDate: 'YYYY-MM-DD' } (F-37; the screen's default is today).
+ *   200 Invoice: status ISSUED, invoiceNumber = agency invoicePrefix + nextInvoiceNumber (e.g. INV-1042), issueDate,
+ *       dueDate = issueDate + the client's payment terms, issuedAt, and the agency and client details copied onto the
+ *       invoice. Lines, currency, tax and totals are not recalculated.
+ *   400 VALIDATION_FAILED (details field 'issueDate'), 404 INVOICE_NOT_FOUND,
+ *   409 INVOICE_NOT_DRAFT (already issued, e.g. a retry after a success whose answer was lost, or cancelled),
+ *   409 INVOICE_EMPTY (no calculated and no manual lines), 409 AGENCY_PROFILE_MISSING,
+ *   409 INVOICE_NUMBER_TAKEN (the agency's next number is already used: raise it in the agency profile).
+ * Sending it twice is safe: the second answer is 409 INVOICE_NOT_DRAFT and no second number is used.
+ */
+export function issueInvoice(invoiceId, issueDate) {
+    return request(`/invoices/${encodeURIComponent(invoiceId)}/issue`, { method: 'POST', body: { issueDate } });
+}
+
 /**
  * After a change to an invoice, loads the lists that show it again (the month's list and the client's list), so
  * the copies the service worker keeps for offline reading carry the new status and totals. Lists are NetworkFirst,
