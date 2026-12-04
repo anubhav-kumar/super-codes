@@ -3,6 +3,7 @@
 /**
  * Request rules shared by the auth handlers.
  * newAccount is used by POST /auth/setup (F-01) and POST /auth/users (F-03).
+ * setPasswordBody is used by POST /auth/users/{userId}/password (F-04).
  */
 
 const { string, email, uuid } = require('common/validate');
@@ -40,4 +41,8 @@ const newAccount = {
     password: password(),
 };
 
-module.exports = { password, newAccount };
+const setPasswordBody = {
+    newPassword: password(),
+};
+
+module.exports = { password, newAccount, setPasswordBody };

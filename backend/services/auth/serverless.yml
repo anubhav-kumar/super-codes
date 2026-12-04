@@ -142,6 +142,48 @@ functions:
           method: post
           cors: ${self:custom.cors}
 
+  # F-04 List, deactivate and reset team members
+  listUsers:
+    handler: handlers/listUsers.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/users
+          method: get
+          cors: ${self:custom.cors}
+
+  deactivateUser:
+    handler: handlers/deactivateUser.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/users/{userId}/deactivate
+          method: post
+          cors: ${self:custom.cors}
+
+  reactivateUser:
+    handler: handlers/reactivateUser.handler
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/users/{userId}/reactivate
+          method: post
+          cors: ${self:custom.cors}
+
+  setUserPassword:
+    handler: handlers/setUserPassword.handler
+    memorySize: 512 # hashes a password (scrypt)
+    layers:
+      - { Ref: CommonLambdaLayer }
+    events:
+      - http:
+          path: auth/users/{userId}/password
+          method: post
+          cors: ${self:custom.cors}
+
 resources:
   Resources:
     UsersTable:
