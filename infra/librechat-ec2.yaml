@@ -1,0 +1,76 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  A single Ubuntu Server EC2 instance in the default VPC, ready for
+  LibreChat to be installed manually. Requires an existing EC2 key
+  pair for SSH access.
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Security
+  # ---------------------------------------------------------------------------
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH and LibreChat web access
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+          Description: SSH
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: HTTP (reverse proxy / redirect)
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS (reverse proxy)
+        - IpProtocol: tcp
+          FromPort: 3080
+          ToPort: 3080
+          CidrIp: 0.0.0.0/0
+          Description: LibreChat default port
+      Tags:
+        - Key: Name
+          Value: librechat-sg
+
+  # ---------------------------------------------------------------------------
+  # EC2 instance
+  # ---------------------------------------------------------------------------
+  LibreChatInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: ami-0442e49d9b707c48a
+      InstanceType: t3.medium
+      KeyName: My Work Laptop (WegoPro)
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 30
+            VolumeType: gp3
+            DeleteOnTermination: true
+      SecurityGroupIds:
+        - !Ref InstanceSecurityGroup
+      Tags:
+        - Key: Name
+          Value: librechat-instance
+
+Outputs:
+  InstanceId:
+    Description: EC2 instance ID
+    Value: !Ref LibreChatInstance
+
+  PublicIp:
+    Description: Public IP address (changes if the instance is stopped/started)
+    Value: !GetAtt LibreChatInstance.PublicIp
+
+  SshCommand:
+    Description: SSH command to reach the instance (replace the key path)
+    Value: !Sub "ssh -i ~/.ssh/id_ed25519_personal ec2-user@${LibreChatInstance.PublicIp}"
+
+  LibreChatUrl:
+    Description: LibreChat URL once the Docker stack is started
+    Value: !Sub "http://${LibreChatInstance.PublicIp}:3080"
